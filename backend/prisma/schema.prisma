@@ -459,6 +459,9 @@ model ShiftVersion {
   effectiveFrom         DateTime @db.Date
   startTime             String
   endTime               String
+  /// Other hours on Friday, both or neither.
+  fridayStart           String?
+  fridayEnd             String?
   graceMinutes          Int
   earlyLeaveMinutes     Int
   minWorkMinutes        Int

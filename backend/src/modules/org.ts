@@ -65,13 +65,16 @@ org.put('/roles/ADMIN', can('permissions.manage'), requireReauth, route(async (r
 
 // ---- Shifts -----------------------------------------------------------------
 const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+const zMaybe = z.preprocess((v) => (v === '' || v === undefined ? null : v), zClock.nullable());
 const zRules = z.object({
-  effectiveFrom: zDate, startTime: zTime, endTime: zTime, graceMinutes: z.number().int().min(0).max(120), earlyLeaveMinutes: z.number().int().min(0).max(120),
+  effectiveFrom: zDate, startTime: zTime, endTime: zTime, fridayStart: zMaybe, fridayEnd: zMaybe, graceMinutes: z.number().int().min(0).max(120), earlyLeaveMinutes: z.number().int().min(0).max(120),
   minWorkMinutes: z.number().int().min(0).max(1440), halfDayMinutes: z.number().int().min(0).max(1440), checkInOpensMinutes: z.number().int().min(0).max(360), checkOutClosesMinutes: z.number().int().min(15).max(480),
   workingDays: z.array(z.number().int().min(1).max(7)).min(1, 'Choose at least one working day').transform((d) => [...new Set(d)].sort()),
 }).superRefine((v, c) => {
   const err = (path: string, message: string) => c.addIssue({ code: 'custom', path: [path], message });
   if (v.startTime === v.endTime) err('endTime', 'Start and end cannot be the same');
+  if (!v.fridayStart !== !v.fridayEnd) err(v.fridayStart ? 'fridayEnd' : 'fridayStart', 'Enter both Friday times, or neither');
+  else if (v.fridayStart && v.fridayStart === v.fridayEnd) err('fridayEnd', 'Start and end cannot be the same');
   const len = (hm(v.endTime) - hm(v.startTime) + 1440) % 1440;
   if (v.minWorkMinutes > len) err('minWorkMinutes', 'This is longer than the shift');
   if (v.halfDayMinutes > v.minWorkMinutes) err('halfDayMinutes', 'Must not be more than the minimum working time');

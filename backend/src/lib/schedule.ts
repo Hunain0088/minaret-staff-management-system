@@ -6,6 +6,8 @@ export interface ShiftSnapshot {
   minWorkMinutes: number; halfDayMinutes: number; checkInOpensMinutes: number; checkOutClosesMinutes: number; workingDays: number[];
   /** HH:MM, from the department. Missing in days recorded before this rule existed. */
   halfDayAfter?: string | null;
+  /** Only with `regularOnly`, where the start and end are those of the other days. */
+  fridayStart?: string | null; fridayEnd?: string | null;
 }
 export type DayKind = 'WORKING' | 'WEEKLY_OFF' | 'HOLIDAY' | 'ON_LEAVE' | 'UNASSIGNED';
 export interface DayPlan { kind: DayKind; shift: ShiftSnapshot | null; label: string | null }
@@ -27,6 +29,15 @@ export function halfDayFrom(date: string, s: ShiftSnapshot) {
   if (!s.halfDayAfter) return null;
   const { start, end } = shiftWindow(date, s), at = localInstant(isOvernight(s) && s.halfDayAfter < s.startTime ? addDays(date, 1) : date, s.halfDayAfter);
   return at > start && at < end ? new Date(Math.max(at.getTime(), start.getTime() + s.graceMinutes * 60_000)) : null;
+}
+
+const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+interface Hours { startTime: string; endTime: string; fridayStart: string | null; fridayEnd: string | null; minWorkMinutes: number; halfDayMinutes: number }
+/** The hours of one date. On a shorter Friday the working time asked for shrinks in the same proportion. */
+export function hoursOn(date: string, v: Hours) {
+  if (isoWeekday(date) !== 5 || !v.fridayStart || !v.fridayEnd) return { startTime: v.startTime, endTime: v.endTime, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes };
+  const length = (a: string, b: string) => (minutes(b) - minutes(a) + 1440) % 1440, share = Math.min(1, length(v.fridayStart, v.fridayEnd) / length(v.startTime, v.endTime));
+  return { startTime: v.fridayStart, endTime: v.fridayEnd, minWorkMinutes: Math.floor(v.minWorkMinutes * share), halfDayMinutes: Math.floor(v.halfDayMinutes * share) };
 }
 
 /**
@@ -57,8 +68,8 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
       const v = a.shift.versions.find((x) => fromDbDate(x.effectiveFrom) <= date);
       if (!v) continue;
       shift = {
-        shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, startTime: v.startTime, endTime: v.endTime, graceMinutes: e.graceMinutes ?? v.graceMinutes,
-        earlyLeaveMinutes: v.earlyLeaveMinutes, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes,
+        shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, ...(regularOnly ? { startTime: v.startTime, endTime: v.endTime, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes, fridayStart: v.fridayStart, fridayEnd: v.fridayEnd } : hoursOn(date, v)), graceMinutes: e.graceMinutes ?? v.graceMinutes,
+        earlyLeaveMinutes: v.earlyLeaveMinutes,
         checkInOpensMinutes: v.checkInOpensMinutes, checkOutClosesMinutes: v.checkOutClosesMinutes, workingDays: e.workingDays.length ? e.workingDays : v.workingDays,
         halfDayAfter: (e.departmentId && halfDay.get(e.departmentId)) || null,
       };

@@ -29,7 +29,7 @@ describe('check-in and check-out times on the form', () => {
   const today = async (p: Phone) => (await p.get('/attendance/today')).body.data.shift, times = async (id: string) => (await admin1.phone.get(`/employees/${id}`)).body.data.timing;
   it('come from the department, or are set for one person', async () => {
     expect(await today(t2.phone)).toMatchObject({ startTime: '09:00', endTime: '17:00', graceMinutes: 10 }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00', endTime: '14:00' });
-    expect((await admin1.phone.get('/org/departments')).body.data.map((d: any) => [d.name, d.timing.startTime]).sort()).toEqual([['Accounts', '09:00'], ['Primary', '08:00']]); expect((await admin1.phone.get('/org/timing')).body.data).toEqual({ startTime: '08:00', endTime: '14:00', graceMinutes: 10 });
+    expect((await admin1.phone.get('/org/departments')).body.data.map((d: any) => [d.name, d.timing.startTime]).sort()).toEqual([['Accounts', '09:00'], ['Primary', '08:00']]); expect((await admin1.phone.get('/org/timing')).body.data).toEqual({ startTime: '08:00', endTime: '14:00', graceMinutes: 10, friday: null });
     const r = await admin1.phone.post('/employees', person('MES-0300', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); expect(r.status).toBe(200); expect(await times(r.body.data.id)).toMatchObject({ startTime: '07:40', endTime: '13:30' }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00' });
     // The same times again: one shift for both people. The times of the department: nothing of their own.
     await admin1.phone.post('/employees', person('MES-0301', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); await admin1.phone.post('/employees', person('MES-0302', { departmentId: primary, timing: { startTime: '08:00', endTime: '14:00' } }));
@@ -103,5 +103,33 @@ describe('half day by the time of check-in', () => {
   it('leaves out a time that does not fit the shift, and never cuts into the grace period', async () => {
     const { halfDayFrom } = await import('../src/lib/schedule.js'), s = { startTime: '09:00', endTime: '17:00', graceMinutes: 30 } as any, f = (halfDayAfter: string | null, more = {}) => halfDayFrom('2026-02-23', { ...s, halfDayAfter, ...more })?.toISOString() ?? null;
     expect([f(null), f('08:00'), f('09:00'), f('17:00'), f('09:10'), f('11:00')]).toEqual([null, null, null, null, '2026-02-23T04:30:00.000Z', '2026-02-23T06:00:00.000Z']); expect(f('01:00', { startTime: '20:00', endTime: '04:00' })).toBe('2026-02-23T20:00:00.000Z');
+  });
+});
+// 27 February 2026 is a Friday.
+describe('other times on Friday', () => {
+  const day = async (d: string, t: string) => { await at(d, t); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); }, today = async () => (await t2.phone.get('/attendance/today')).body.data.shift, usual = { startTime: '09:00', endTime: '17:00' }, friday = { startTime: '08:30', endTime: '12:30' };
+  const dept = (timing: object) => admin1.phone.put(`/org/departments/${accounts}`, { name: 'Accounts', timing }), timing = async () => (await admin1.phone.get('/org/departments')).body.data.find((d: any) => d.id === accounts).timing;
+  it('apply on Fridays only, for late arrival and for the length of the day', async () => {
+    await day('2026-02-26', '08:00'); expect((await dept({ ...usual, friday })).status).toBe(200); expect(await timing()).toMatchObject({ ...usual, friday }); expect(await today()).toMatchObject(usual);
+    await day('2026-02-27', '08:59'); const g = (await today()).graceMinutes; expect(await today()).toMatchObject(friday); expect(g).toBeLessThan(31);
+    // The form still shows the times of the other days, and saving it unchanged on a Friday changes nothing.
+    expect(await timing()).toMatchObject({ ...usual, friday }); const n = await db.shiftAssignment.count(); expect((await dept({ ...usual, friday })).status).toBe(200); expect((await dept(usual)).status).toBe(200); expect(await db.shiftAssignment.count()).toBe(n);
+    await day('2026-02-27', '09:05'); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'LATE', lateMinutes: 35 });
+    await day('2026-02-27', '12:30'); expect((await t2.phone.mark('CHECK_OUT')).body.data).toMatchObject({ status: 'LATE', earlyMinutes: 0, workedMinutes: 205 });
+    await day('2026-02-28', '08:00'); expect(await today()).toMatchObject(usual);
+  });
+  it('can be set for one person, and switched off again', async () => {
+    const save = (t: object) => admin1.phone.put(`/employees/${t2.id}`, { ...person('MES-0200', { departmentId: accounts, timing: t }), password: undefined }), plan = async (d: string) => (await import('../src/lib/schedule.js')).loadSchedule(d, d).then(async (f) => f(await db.employee.findUniqueOrThrow({ where: { id: t2.id } }), d).shift!);
+    expect((await save({ ...usual, friday: { startTime: '10:00', endTime: '13:00' } })).status).toBe(200); expect(await plan('2026-03-06')).toMatchObject({ startTime: '10:00', endTime: '13:00' }); expect(await plan('2026-03-07')).toMatchObject(usual);
+    const [f, u] = [await plan('2026-03-06'), await plan('2026-03-07')]; expect([f.minWorkMinutes, f.halfDayMinutes]).toEqual([Math.floor((u.minWorkMinutes * 180) / 480), Math.floor((u.halfDayMinutes * 180) / 480)]); expect(await timing()).toMatchObject({ friday });
+    for (const f of [{ startTime: '10:00', endTime: '' }, { startTime: '10:00', endTime: '10:00' }]) expect((await save({ ...usual, friday: f })).status).toBe(400);
+    expect((await save({ ...usual, friday: null })).status).toBe(200); expect(await plan('2026-03-06')).toMatchObject(usual);
+  });
+  it('can be set in the rules of a shift, both times or none', async () => {
+    const rules = { effectiveFrom: '2026-03-02', startTime: '08:00', endTime: '14:00', graceMinutes: 5, earlyLeaveMinutes: 5, minWorkMinutes: 330, halfDayMinutes: 150, checkInOpensMinutes: 60, checkOutClosesMinutes: 60, workingDays: [1, 2, 3, 4, 5] };
+    expect((await admin1.phone.post('/org/shifts', { name: 'Friday A', type: 'MORNING', ...rules, fridayStart: '08:00' })).status).toBe(400); expect((await admin1.phone.post('/org/shifts', { name: 'Friday A', type: 'MORNING', ...rules, fridayStart: '08:00', fridayEnd: '12:00' })).status).toBe(200);
+    const s = (await admin1.phone.get('/org/shifts')).body.data.find((x: any) => x.name === 'Friday A'); expect(s.versions[0]).toMatchObject({ fridayStart: '08:00', fridayEnd: '12:00' });
+    // A new grace period keeps the Friday times.
+    await admin1.phone.post('/org/grace', { from: '2026-03-03', shifts: [{ shiftId: s.id, graceMinutes: 9 }] }); expect(await db.shiftVersion.findFirst({ where: { shiftId: s.id }, orderBy: { effectiveFrom: 'desc' } })).toMatchObject({ graceMinutes: 9, fridayEnd: '12:00' });
   });
 });
