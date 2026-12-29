@@ -1,4 +1,4 @@
-# Cloud version: website and API in one container. Used by Render (render.yaml). For a server inside the school see docs/INSTALLATION.md.
+# Cloud version: website and API in one container. Used by Railway (railway.json) and Render (render.yaml). For a server inside the school see docs/INSTALLATION.md.
 FROM node:22-alpine3.23 AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./

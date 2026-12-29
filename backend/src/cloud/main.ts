@@ -1,5 +1,5 @@
 /**
- * Start of the cloud version, for example on Render with a Neon database. Only the owner's database address and the generated keys have to be
+ * Start of the cloud version, for example on Railway or Render with a Neon database. Only the owner's database address and the generated keys have to be
  * set there; everything else is worked out here. Nothing secret is printed.
  */
 import { spawnSync } from 'node:child_process';
@@ -12,7 +12,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const stop = (m: string): never => { console.error(`Cannot start: ${m}`); process.exit(1); };
 
 e.DEPLOYMENT = 'cloud'; e.NODE_ENV = 'production'; e.TZ = 'Asia/Karachi';
-e.APP_ORIGIN ||= e.RENDER_EXTERNAL_URL ?? '';
+e.APP_ORIGIN ||= e.RENDER_EXTERNAL_URL || (e.RAILWAY_PUBLIC_DOMAIN ? `https://${e.RAILWAY_PUBLIC_DOMAIN}` : '');
+// The header in which the host itself writes the visitor's address. Both hosts replace whatever a visitor sends under that name.
+e.CLIENT_IP_HEADER ||= e.RAILWAY_ENVIRONMENT_ID ? 'x-real-ip' : e.RENDER ? 'cf-connecting-ip' : '';
 if (!/^https:\/\//.test(e.APP_ORIGIN)) stop('APP_ORIGIN must be the https:// address of this website.');
 e.APP_ORIGIN = new URL(e.APP_ORIGIN).origin;
 e.BACKUP_DIR ||= '/tmp/backups'; e.WEB_DIR ||= path.join(root, 'web');
