@@ -94,6 +94,30 @@ org.post('/shifts/:id/versions', can('shifts.manage'), route(async (req) => {
   await db.shiftVersion.upsert({ where: { shiftId_effectiveFrom: key }, create: { ...key, ...rules, createdById: req.auth!.user.id }, update: { ...rules, createdById: req.auth!.user.id } });
   await audit(req, { action: 'SHIFT_CHANGED', entity: 'Shift', entityId: shiftId, detail: r });
 }));
+/**
+ * Only the grace period, for several shifts at once, from today or a later day. The other rules stay. Attendance keeps the rules it was
+ * recorded with, so changing today's rules never turns somebody who already checked in into late or on time.
+ */
+org.post('/grace', can('shifts.manage'), route(async (req) => {
+  const b = body(req, z.object({ from: zDate, shifts: z.array(z.object({ shiftId: uuid, graceMinutes: z.number({ message: 'Enter the minutes' }).int('Enter whole minutes').min(0).max(120, 'At most 120 minutes') })).min(1, 'Nothing was changed').max(200) }));
+  if (b.from < localDate()) throw bad('Changes cannot start in the past.');
+  const from = toDbDate(b.from), createdById = req.auth!.user.id;
+  await db.$transaction(async (tx) => {
+    for (const { shiftId, graceMinutes } of b.shifts) {
+      const s = await tx.shift.findUnique({ where: { id: shiftId }, include: { versions: { orderBy: { effectiveFrom: 'desc' } } } });
+      if (!s) throw notFound('Shift');
+      const base = s.versions.find((v) => v.effectiveFrom <= from);
+      if (base && base.graceMinutes !== graceMinutes) {
+        const { id: _, createdAt: __, ...rules } = base;
+        if (+base.effectiveFrom === +from) await tx.shiftVersion.update({ where: { id: base.id }, data: { graceMinutes, createdById } });
+        else await tx.shiftVersion.create({ data: { ...rules, effectiveFrom: from, graceMinutes, createdById } });
+      }
+      // Rules already planned for later would otherwise bring the old value back.
+      await tx.shiftVersion.updateMany({ where: { shiftId, effectiveFrom: { gt: from } }, data: { graceMinutes } });
+      await audit(req, { action: 'GRACE_CHANGED', entity: 'Shift', entityId: shiftId, detail: { shift: s.name, previous: base?.graceMinutes ?? null, current: graceMinutes, from: b.from } }, tx);
+    }
+  });
+}));
 org.put('/shifts/:id', can('shifts.manage'), route(async (req) => {
   const b = body(req, zShift.extend({ active: z.boolean() })), shiftId = id(req);
   if (!b.active && (await db.shiftAssignment.count({ where: { shiftId, cancelledAt: null, OR: [{ effectiveTo: null }, { effectiveTo: { gte: toDbDate(localDate()) } }] } }))) throw conflict('End this shift\'s current assignments before making it inactive.');
