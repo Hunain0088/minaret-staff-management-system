@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { db, enroll, makeEmployee, Phone, reauth, serverApprove, table, totp, world, type Person } from './helpers.js';
+import { db, enroll, makeEmployee, Phone, reauth, serverApprove, table, world, type Person } from './helpers.js';
 
 let main: Person, approve: (id: string) => Promise<void>;
 const err = (r: any) => r.body.error?.code, pending = (userId: string) => db.device.findFirstOrThrow({ where: { userId, status: 'PENDING' } }), live = (userId: string) => db.device.count({ where: { userId, status: { in: ['APPROVED', 'ACTIVE'] } } });
@@ -17,9 +17,8 @@ describe('second device of a Super Administrator', () => {
     // The waiting device cannot approve itself.
     expect(err(await phone.post(url, { approve: true }))).toBe('WRONG_STAGE');
     await reauth(main); expect((await main.phone.post(url, { approve: true })).status).toBe(200);
-    // The authenticator is still asked on the new device.
-    expect(await finish(main, phone)).toBe('MFA_VERIFY'); await phone.session(); expect(err(await phone.get('/employees'))).toBe('WRONG_STAGE');
-    await db.user.update({ where: { id: main.userId }, data: { mfaLastCounter: null } }); main.lastStep = 0; const v = await phone.post('/auth/mfa/verify', { code: totp(main) }); expect(v.body).toMatchObject({ data: { stage: 'FULL' } }); await phone.session();
+    // The first device passed the authenticator, so the code is not asked again here.
+    expect(await finish(main, phone)).toBe('FULL'); await phone.session();
     expect((await phone.get('/employees')).status).toBe(200); expect((await main.phone.get('/employees')).status).toBe(200); expect(await live(main.userId)).toBe(2);
     expect(await db.securityEvent.findFirst({ where: { type: 'DEVICE_APPROVED', userId: main.userId, severity: 'WARNING' } })).toBeTruthy();
   });
@@ -27,7 +26,7 @@ describe('second device of a Super Administrator', () => {
   it('never becomes three: a new phone takes the place of the old phone', async () => {
     const x = await ask(main, 'New phone', 'Android 16 / Chrome', 62), d = await pending(main.userId); expect((await main.phone.get('/devices')).body.data.find((r: any) => r.id === d.id).replaces).toBe('My phone');
     await reauth(main); expect((await main.phone.post(`/devices/${d.id}/decision`, { approve: true })).status).toBe(200); expect(await live(main.userId)).toBe(2);
-    expect((await phone.get('/employees')).status).toBe(401); expect((await main.phone.get('/employees')).status).toBe(200); expect(await finish(main, x)).toBe('MFA_VERIFY'); phone = x;
+    expect((await phone.get('/employees')).status).toBe(401); expect((await main.phone.get('/employees')).status).toBe(200); expect(await finish(main, x)).toBe('FULL'); await x.session(); phone = x;
   });
   it('can be removed from the other device, for example when lost, but nobody removes the device in use', async () => {
     const rows = (await main.phone.get('/devices')).body.data.filter((r: any) => r.own && r.status === 'ACTIVE'), here = rows.find((r: any) => r.current), there = rows.find((r: any) => !r.current); await reauth(main);
@@ -42,7 +41,9 @@ describe('everybody else', () => {
     await ask(a, 'Second', 'Windows / Chrome', 64); await reauth(a); expect(err(await a.phone.post(`/devices/${(await pending(a.userId)).id}/decision`, { approve: true }))).toBe('SELF_APPROVAL');
   });
   it('loses the second device when Super Administrator access is removed', async () => {
-    const s = await enroll(await makeEmployee('MES-0002', { role: 'SUPER_ADMIN', slot: 2 }), serverApprove); await ask(s, 'Laptop', 'Windows / Chrome', 65); await approve((await pending(s.userId)).id); expect(await live(s.userId)).toBe(2);
+    const s = await enroll(await makeEmployee('MES-0002', { role: 'SUPER_ADMIN', slot: 2 }), serverApprove); const l = await ask(s, 'Laptop', 'Windows / Chrome', 65); await approve((await pending(s.userId)).id);
+    // Approved by the other Super Administrator, not by the owner: the authenticator is asked.
+    expect(await finish(s, l)).toBe('MFA_VERIFY'); expect(await live(s.userId)).toBe(2);
     await reauth(main); expect((await main.phone.post(`/employees/${s.id}/super-admin`, { grant: false, reason: 'Left the office' })).status).toBe(200); expect(await live(s.userId)).toBe(1);
   });
 });

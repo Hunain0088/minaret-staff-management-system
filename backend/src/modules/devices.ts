@@ -78,6 +78,8 @@ devices.post('/:id/decision', route(async (req) => {
   await db.$transaction(async (tx) => {
     if (b.approve) await approveDevice(tx, req, d);
     else if (!(await tx.device.updateMany({ where: { id: d.id, status: 'PENDING' }, data: { status: 'REJECTED' } })).count) throw conflict('This request was already decided.');
+    // Approved with the password on a device that already passed the authenticator: the code is not asked a second time. An approval by somebody else does not count for this.
+    if (b.approve && own && req.auth!.device?.mfaVerifiedAt) await tx.device.update({ where: { id: d.id }, data: { mfaVerifiedAt: now() } });
     const request = await tx.deviceRegistrationRequest.update({ where: { deviceId: d.id }, data: { status: b.approve ? 'APPROVED' : 'REJECTED', decidedById: req.auth!.user.id, decidedAt: now(), decisionReason: b.reason } });
     await security(req, b.approve ? 'DEVICE_APPROVED' : 'DEVICE_REJECTED', { userId: d.userId, identifier: d.user.employee!.employeeCode, ...(own ? { severity: 'WARNING' as const } : {}), detail: { deviceId: d.id, type: request.type, ...(own ? { cause: 'Decided by the owner of the account on a registered device, with the password' } : {}) } }, tx);
     await audit(req, { action: b.approve ? 'DEVICE_APPROVED' : 'DEVICE_REJECTED', entity: 'Device', entityId: d.id, reason: b.reason, detail: { employeeCode: d.user.employee!.employeeCode, label: d.label, type: request.type } }, tx);
