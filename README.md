@@ -33,7 +33,7 @@ backend/    Node.js, Express, Prisma, PostgreSQL. src/modules has one file per A
 frontend/   React, TypeScript, Tailwind. nginx/ holds the web server configuration
 windows/    Start, stop and setup files for running on one Windows computer
 deploy/     Setup, certificates, firewall, server commands, nightly cloud backup
-Dockerfile, render.yaml   Cloud version, one container
+Dockerfile, railway.json  Cloud version, one container
 docs/       Guides
 ```
 

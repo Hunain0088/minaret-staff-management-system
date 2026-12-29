@@ -28,6 +28,7 @@ PHONE JORNE KA TAREEQA
 4. Teacher apne naam ya ID se login karta hai. Super Admin ke paas "New login detected" aata hai: code milayein aur Approve dabayein. Teacher khud login ho jata hai.
    Us ke baad teacher ka phone 30 din tak baghair password ke khulta hai. Is liye phone par screen lock zaroor ho.
    Phone gum ho jaye to foran Device Management mein Revoke karein.
+   Super Admin 2 device chala sakta hai (computer aur phone). Apna doosra device woh pehle device se khud Approve karta hai, apna password daal kar.
 5. Approve hone par us mobile ka MAC address save ho jata hai. Phir account sirf usi mobile par khulta hai.
    Agar MAC address badal jaye to teacher dobara login kare: "New address" ki request aati hai, Approve ya Reject karein.
    Purana address aur sara record mehfooz rehta hai.

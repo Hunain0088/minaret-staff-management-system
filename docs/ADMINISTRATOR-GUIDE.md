@@ -6,7 +6,7 @@
 - **School Administration:** made on the website, or on the server with `CREATE-ADMIN.cmd` or `create-admin --id --name` (then for all departments). Sees only the departments you choose, and does only what you allow.
 - **Employee:** own information only.
 
-Nobody can approve their own device, leave or correction. The other administrator must do it.
+Nobody can approve their own leave or correction. The other administrator must do it. The same holds for devices, with one exception: a Super Administrator may use two devices, for example a computer and a phone, and approves the second one personally on the first, after entering the password. A third device takes the place of the older one of the same kind. A lost one is removed from the other with **Revoke**.
 
 ## Everyday tasks
 
