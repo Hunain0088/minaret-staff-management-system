@@ -7,7 +7,7 @@ import { addDays, clockHealth, dateRange, formatIsoDate, fromDbDate, localDate, 
 import { bad, forbidden, notFound } from '../lib/errors.js';
 import { sendTable, type Column } from '../lib/export.js';
 import { SUPER } from '../lib/permissions.js';
-import { can, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, filesOnlyForSuper } from '../middleware/http.js';
+import { can, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, filesOnlyForAdmins } from '../middleware/http.js';
 import { summarize, zStatus } from './attendance.js';
 import { backupSummary } from './backup.js';
 
@@ -81,7 +81,7 @@ reports.get('/:key', route(async (req, res) => {
   const d = Object.hasOwn(REPORTS, String(req.params.key)) ? REPORTS[String(req.params.key)] : null;
   if (!d) throw notFound('Report');
   if (!allowed(req, d)) throw forbidden();
-  const f = query(req, zFilter); if (f.format !== 'json') filesOnlyForSuper(req);
+  const f = query(req, zFilter); if (f.format !== 'json') filesOnlyForAdmins(req);
   const r = await d.run(req, f), subtitle = `${formatIsoDate(f.from)} to ${formatIsoDate(f.to)}, ${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}`;
   if (f.format === 'json') return { title: d.title, subtitle, ...r };
   await audit(req, { action: 'REPORT_EXPORTED', entity: 'Report', entityId: String(req.params.key), detail: { format: f.format, from: f.from, to: f.to, rows: r.rows.length } });

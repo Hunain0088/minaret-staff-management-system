@@ -86,10 +86,12 @@ describe('Excel', () => {
     expect((await file('/attendance/mine/export?from=2026-01-01&to=2026-01-31')).worksheets[0].getRow(4).values).toContain('Late by');
     expect((await file('/reports/devices?from=2020-01-01&to=2021-01-01&format=xlsx')).worksheets[0].getRow(4).values).toContain('MAC address');
   });
-  it('gives files only to a Super Administrator', async () => {
+  it('gives files to administration within its permissions, never to an employee', async () => {
     const range = 'from=2026-01-01&to=2026-01-31'; await teacher.phone.signIn(teacher); expect((await teacher.phone.get(`/attendance/mine?${range}`)).status).toBe(200); expect((await teacher.phone.get(`/attendance/mine/export?${range}`)).status).toBe(403);
-    // School Administration with every report permission still reads on the screen only.
+    expect((await teacher.phone.get(`/reports/daily?${range}&format=xlsx`)).status).toBe(403);
     await db.user.update({ where: { id: teacher.userId }, data: { roleKey: 'ADMIN', allDepartments: true } }); await db.userPermission.createMany({ data: ['reports.view', 'employees.view', 'employees.export'].map((permissionKey) => ({ userId: teacher.userId, permissionKey, grantedById: admin1.userId })), skipDuplicates: true });
-    expect((await teacher.phone.get(`/reports/daily?${range}`)).status).toBe(200); for (const f of ['xlsx', 'csv', 'pdf']) for (const p of [`/reports/daily?${range}&format=${f}`, `/employees/export?format=${f}`]) expect([p, (await teacher.phone.get(p)).status]).toEqual([p, 403]);
+    expect((await teacher.phone.get(`/reports/daily?${range}`)).status).toBe(200); for (const f of ['xlsx', 'csv', 'pdf']) for (const p of [`/reports/daily?${range}&format=${f}`, `/employees/export?format=${f}`]) expect([p, (await teacher.phone.get(p)).status]).toEqual([p, 200]);
+    // What the role may not see, it may not download either.
+    expect((await teacher.phone.get(`/reports/security?${range}&format=xlsx`)).status).toBe(403);
   });
 });

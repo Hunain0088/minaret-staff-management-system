@@ -58,7 +58,7 @@ Requests other than GET need the header `X-CSRF-Token` from `GET /auth/session`.
 | `POST /devices/:id/address-decision` (`approve`) | `devices.manage` |
 | `GET /leaves/rules`, `PUT /leaves/rules/:departmentId` (`rules`) | `leaves.allocate` |
 | `POST /devices/:id/accept-address` (`reason`) | `devices.manage` |
-| `GET /attendance/mine/export` (Excel) | own records, Super Administrator only |
+| `GET /attendance/mine/export` (Excel) | own records, administrators only |
 | `GET /employees/next-code`, `POST /employees` (optional `password`), `/import` (`file, commit`), `/:id/status`, `/:id/unlock` | `employees.accounts` |
 | `POST /employees/:id/reset-password` | `employees.accounts`, re-auth |
 | `GET /employees/password-requests`, `POST /employees/password-requests/:id/decision` | Super Administrator |

@@ -152,9 +152,8 @@ export const can = (...keys: string[]): RequestHandler => async (req, _res, next
 };
 
 /** Dangerous actions need the password (and authenticator code, for Super Administrators) entered in the last 5 minutes. */
-/** Lists leave the portal as files only in the hands of a Super Administrator. Everybody else reads them on the screen. */
-export const isSuper = (req: Request) => req.auth!.user.roleKey === SUPER && !req.auth!.viewer;
-export function filesOnlyForSuper(req: Request) { if (!isSuper(req)) throw forbidden('Only a Super Administrator can download Excel and other files.'); }
+/** Lists leave the portal as files only in the hands of administrators, each within the own permissions. Employees read on the screen. */
+export function filesOnlyForAdmins(req: Request) { if (req.auth!.user.roleKey === 'EMPLOYEE' || req.auth!.viewer) throw forbidden('Only administration can download Excel and other files.'); }
 export function checkReauth(req: Request) {
   const at = req.auth!.session.reauthAt;
   if (!at || now().getTime() - at.getTime() > 5 * 60_000) throw forbidden('Confirm your identity to continue.', 'REAUTH_REQUIRED');

@@ -31,7 +31,7 @@ Nobody can approve their own leave or correction. The other administrator must d
 - System Settings > Security > "What must match the registered phone" also offers MAC **and** IP address. Choose it only if the router reserves a fixed IP address for every phone.
 - Shut out yourself? On the server: `accept-address --id MES-0001`, or `address-check --mode OFF` (on Windows: ADMIN-TOOLS, options 8 and 9).
 
-**Excel.** Only a Super Administrator can download. Staff, live attendance, history, corrections, leave, devices, the security log and every report have an **Excel** button for them; School Administration and employees see the same pages without it, and the server refuses them too. Dates, times and hours are real Excel values, so they can be sorted, filtered and added up.
+**Excel.** Super Administrators and School Administration can download, each only what their permissions let them see. Staff, live attendance, history, corrections, leave, devices, the security log and every report have an **Excel** button. Employees see their own attendance on the screen only, and the server refuses them files too. Dates, times and hours are real Excel values, so they can be sorted, filtered and added up.
 
 **Add many employees.** Employees > Import. Download the Excel template, fill one row for each person, check the file, then import. CSV works too. If any row is wrong, nothing is saved. Departments and designations must exist first.
 
