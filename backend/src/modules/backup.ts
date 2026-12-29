@@ -150,6 +150,16 @@ export async function applyRetention() {
       await db.backupRecord.update({ where: { id: b.id }, data: { deletedAt: now() } });
     }
   }
+  // Free storage in the cloud is small (0.5 GB): the oldest automatic files go first, never the newest seven.
+  if (env.BACKUP_KEPT) {
+    const all = await db.backupRecord.findMany({ where: { status: 'SUCCESS', deletedAt: null }, orderBy: { startedAt: 'asc' } }), auto = all.filter((b) => b.kind !== 'MANUAL');
+    let total = all.reduce((n, b) => n + Number(b.sizeBytes ?? 0), 0);
+    for (const b of auto.slice(0, Math.max(0, auto.length - 7))) {
+      if (total <= 350 * 1024 * 1024) break;
+      await rm(path.join(env.BACKUP_DIR, b.fileName), { force: true }); await rm(path.join(env.BACKUP_DIR, `${b.fileName}.json`), { force: true });
+      await db.backupRecord.update({ where: { id: b.id }, data: { deletedAt: now() } }); total -= Number(b.sizeBytes ?? 0);
+    }
+  }
   await db.notification.deleteMany({ where: { createdAt: { lt: new Date(now().getTime() - cfg.retention.notificationDays * 86_400_000) } } });
   await db.session.deleteMany({ where: { expiresAt: { lt: new Date(now().getTime() - 90 * 86_400_000) } } });
   // Log rows can only be removed by the database owner with the retention flag on.
@@ -202,7 +212,7 @@ backups.get('/pull', route(async (req, res) => {
 const handOver = (res: Response, name: string) => { res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"` }); return pipeline(createReadStream(path.join(env.BACKUP_DIR, name)), res); };
 backups.use(requireUser, can('backups.manage'));
 const view = (b: any) => ({ id: b.id, kind: b.kind, status: b.status, fileName: b.fileName, sizeBytes: b.sizeBytes && Number(b.sizeBytes), sha256: b.sha256, verifiedAt: b.verifiedAt, externalCopy: b.externalCopy, error: b.error, startedAt: b.startedAt, finishedAt: b.finishedAt, deleted: !!b.deletedAt });
-backups.get('/', route(async () => ({ cloud: isCloud(), 
+backups.get('/', route(async () => ({ cloud: isCloud(), kept: isCloud() && !!env.BACKUP_KEPT,
   // Claimed only when a copy was really fetched lately.
   nightly: isCloud() && !!(await db.backupRecord.count({ where: { status: 'SUCCESS', externalCopy: true, finishedAt: { gt: new Date(now().getTime() - 50 * 3_600_000) } } })), externalConfigured: !!env.BACKUP_EXTERNAL_DIR, externalReady: externalReady(), settings: (await getSettings()).backup, backups: (await db.backupRecord.findMany({ orderBy: { startedAt: 'desc' }, take: 200 })).map(view) })));
 backups.post('/', route(async (req) => {

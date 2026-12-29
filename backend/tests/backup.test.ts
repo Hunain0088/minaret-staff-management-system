@@ -51,3 +51,15 @@ it('runs the daily and weekly schedule once per day, and applies retention', asy
   await sql(`INSERT INTO "SecurityEvent"(id,type,severity,result,"createdAt") VALUES (gen_random_uuid(),'OLD','INFO','x', now() - interval '5 years')`, process.env.TEST_DB);
   await applyRetention(); expect(await db.securityEvent.count({ where: { type: 'OLD' } })).toBe(0);
 });
+it('makes one automatic backup every 24 hours in the cloud, also after a sleep, and tries again after a failure', async () => {
+  const { env } = await import('../src/env.js'), auto = () => db.backupRecord.count({ where: { kind: { in: ['DAILY', 'WEEKLY'] }, status: 'SUCCESS', startedAt: { gt: new Date('2026-03-01') } } });
+  Object.assign(env, { DEPLOYMENT: 'cloud', BACKUP_KEPT: '' }); await at('2026-03-10', '09:00'); await backupJob(); expect(await auto()).toBe(0); // no lasting storage: nothing is pretended
+  Object.assign(env, { BACKUP_KEPT: 'yes' });
+  try {
+    await backupJob(); await backupJob(); expect(await auto()).toBe(1);
+    await at('2026-03-10', '22:30'); await backupJob(); expect(await auto()).toBe(1); await at('2026-03-11', '08:50'); await backupJob(); expect(await auto()).toBe(2);
+    await at('2026-03-14', '07:05'); await backupJob(); expect(await auto()).toBe(3); // asleep for days
+    await at('2026-03-15', '07:05'); await backupJob(); expect(await db.backupRecord.count({ where: { kind: 'WEEKLY', startedAt: { gt: new Date('2026-03-01') } } })).toBe(1); // Sunday: with a full restore test
+    await at('2026-03-16', '07:05'); const bin = env.PG_BIN; env.PG_BIN = '/nowhere'; await expect(backupJob()).rejects.toThrow(); env.PG_BIN = bin; await at('2026-03-16', '07:20'); await backupJob(); expect(await auto()).toBe(4); await at('2026-03-16', '08:10'); await backupJob(); expect(await auto()).toBe(5);
+  } finally { Object.assign(env, { DEPLOYMENT: 'local', BACKUP_KEPT: '' }); setTestClock(null); }
+});

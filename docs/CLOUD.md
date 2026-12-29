@@ -10,7 +10,7 @@ One container on Railway serves the website and the API. The data is in PostgreS
 | Check-in and check-out | Same networks | Only from the school's public internet address, registered under IP & Network. Closed until one is registered |
 | Device check | Key, MAC address, approval | Key and approval (two devices for a Super Administrator, one for everybody else). No server on the internet can see a MAC address |
 | Passwords | Super Administrators can look up a copy | Never stored readable. Only a new one can be set |
-| Backups | Files on the server | Encrypted copy fetched every night into a private repository, and download by hand |
+| Backups | Files on the server | Made by itself every 24 hours, encrypted, on lasting storage of the website's host, apart from the database. Download by hand for a copy of your own |
 
 ## Setting it up
 
@@ -19,13 +19,14 @@ One container on Railway serves the website and the API. The data is in PostgreS
 3. When the service is live, sign in with `FIRST_ADMIN_PASSWORD`, set up the authenticator, then change the password on the profile page. The first device needs no approval; every later one does.
 4. **Copy `BACKUP_ENCRYPTION_KEY` and `APP_ENCRYPTION_KEY` to a safe place outside Railway.** Without the first no backup can be opened.
 5. At the school, on the school Wi-Fi: IP & Network > "Use this address for the school" > Save.
-6. **Nightly backup:** create a second, private repository. Put `deploy/cloud/nightly-backup.yml` there as `.github/workflows/nightly-backup.yml` and add the secrets `PORTAL_URL` and `BACKUP_PULL_KEY`. Run it once by hand to test.
+6. **Daily backup:** in Railway add a volume to the service with the mount path `/data`. After the next start the portal makes an encrypted backup there every 24 hours, and a missed one as soon as it is awake. It tests one fully every week and removes old ones. Nothing else has to be set.
+7. **A third place (optional, needed on a host without a volume):** create a second, private repository. Put `deploy/cloud/nightly-backup.yml` there as `.github/workflows/nightly-backup.yml` and add the secrets `PORTAL_URL` and `BACKUP_PULL_KEY`. Run it once by hand to test.
 
 At every start the program creates or updates the restricted role `msms_app`, applies new migrations and then runs with that role. The owner's connection is used only for migrations, backups and log retention.
 
 ## Restoring
 
-Backup & restore > Upload a backup (from the private repository: Actions > a run > minaret-backup) > Test > Restore. A safety copy is made first and everyone is signed out. If the database itself is lost: create a new Neon project, change `DATABASE_ADMIN_URL`, sign in with the first password and upload the backup. The same `BACKUP_ENCRYPTION_KEY` must be set.
+Backup & restore > choose a backup in the list, or Upload one you downloaded > Test > Restore. A safety copy is made first and everyone is signed out. If the database itself is lost: create a new Neon project, change `DATABASE_ADMIN_URL`, sign in with the first password and upload the backup. The same `BACKUP_ENCRYPTION_KEY` must be set.
 
 ## A Super Administrator lost phone or authenticator
 

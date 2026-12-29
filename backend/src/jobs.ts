@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
-import { isCloud } from './env.js';
+import { db } from './db.js';
+import { env, isCloud } from './env.js';
 import { finalizeAttendance, remindMissingCheckouts } from './lib/attendance.js';
 import { notifyAdmins, security } from './lib/audit.js';
 import { checkClock, isoWeekday, localDate, localInstant, now } from './lib/clock.js';
@@ -15,9 +16,23 @@ async function clockJob() {
   }
   clockWasOk = h.ok;
 }
+const DAY = 86_400_000;
+/**
+ * In the cloud: one automatic backup every 24 hours. A sleeping server cannot keep to a clock time, so the age of the last one decides, and a
+ * missed one is made as soon as the server is awake again. Without lasting storage a job outside fetches it instead (see docs/CLOUD.md).
+ */
+async function cloudBackupJob() {
+  const t = now().getTime();
+  if (env.BACKUP_KEPT) {
+    const { backup } = await getSettings(), auto = await db.backupRecord.findMany({ where: { kind: { in: ['DAILY', 'WEEKLY'] }, startedAt: { gt: new Date(t - 8 * DAY) } }, orderBy: { startedAt: 'desc' } });
+    const good = auto.filter((b) => b.status === 'SUCCESS' && !b.deletedAt), age = (b?: { startedAt: Date }) => (b ? t - b.startedAt.getTime() : Infinity);
+    // The check runs every 15 minutes; a little early is better than later every day. After a failure it tries again an hour later.
+    if (backup.enabled && age(good[0]) >= DAY - 15 * 60_000 && age(auto[0]) >= 3_600_000) await createBackup(isoWeekday(localDate()) === backup.weeklyDay && age(good.find((b) => b.kind === 'WEEKLY')) > 5 * DAY ? 'WEEKLY' : 'DAILY');
+  }
+  if ((await getState('backup.lastDay')) !== localDate()) { await setState('backup.lastDay', localDate()); await applyRetention(); }
+}
 export async function backupJob() {
-  // Files on a free cloud host vanish with every restart. There a job outside fetches the backup each night (see docs/CLOUD.md).
-  if (isCloud()) { if ((await getState('backup.lastDay')) !== localDate()) { await setState('backup.lastDay', localDate()); await applyRetention(); } return; }
+  if (isCloud()) return cloudBackupJob();
   const { backup } = await getSettings(), today = localDate();
   if (!backup.enabled || now() < localInstant(today, backup.dailyAt)) return;
   if ((await getState('backup.lastDay')) === today) return;

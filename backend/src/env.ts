@@ -23,6 +23,8 @@ const schema = z.object({
   CLIENT_IP_HEADER: z.string().default(''),
   /** Cloud only: lets the nightly backup job fetch an encrypted backup. Empty: switched off. */
   BACKUP_PULL_KEY: z.string().default(''),
+  /** Cloud only: BACKUP_DIR is storage that stays when the container is replaced. */
+  BACKUP_KEPT: z.string().default(''),
   /** Folder with the built website. Empty: something else serves it (Nginx, or the Windows server). */
   WEB_DIR: z.string().default(''),
   /** Used once, on first start, when no networks have been configured yet. */

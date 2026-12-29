@@ -17,7 +17,7 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine3.23
 # The backup programs may be newer than the database, never older.
-RUN apk add --no-cache postgresql18-client ca-certificates tini tzdata
+RUN apk add --no-cache postgresql18-client ca-certificates su-exec tini tzdata
 ENV NODE_ENV=production NODE_OPTIONS="--enable-source-maps --max-old-space-size=320"
 WORKDIR /app
 COPY --from=api /app/node_modules ./node_modules
@@ -26,7 +26,8 @@ COPY --from=api /app/prisma ./prisma
 COPY backend/assets ./assets
 COPY backend/package.json backend/prisma.config.ts ./
 COPY --from=web /web/dist ./web
-USER node
+COPY --chmod=755 backend/start-cloud.sh ./start-cloud.sh
 EXPOSE 10000
-ENTRYPOINT ["/sbin/tini", "--"]
+# Starts as root only to hand over the storage folder; the program itself runs as the user "node".
+ENTRYPOINT ["/sbin/tini", "--", "/app/start-cloud.sh"]
 CMD ["node", "dist/cloud/main.js"]

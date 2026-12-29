@@ -17,6 +17,9 @@ e.APP_ORIGIN ||= e.RENDER_EXTERNAL_URL || (e.RAILWAY_PUBLIC_DOMAIN ? `https://${
 e.CLIENT_IP_HEADER ||= e.RAILWAY_ENVIRONMENT_ID ? 'x-real-ip' : e.RENDER ? 'cf-connecting-ip' : '';
 if (!/^https:\/\//.test(e.APP_ORIGIN)) stop('APP_ORIGIN must be the https:// address of this website.');
 e.APP_ORIGIN = new URL(e.APP_ORIGIN).origin;
+// Storage that outlives a restart. It belongs to the website's host, the database to another company: losing one leaves the other.
+e.BACKUP_KEPT = e.RAILWAY_VOLUME_MOUNT_PATH ? 'yes' : e.BACKUP_KEPT ?? '';
+if (e.RAILWAY_VOLUME_MOUNT_PATH) e.BACKUP_DIR ||= path.join(e.RAILWAY_VOLUME_MOUNT_PATH, 'backups');
 e.BACKUP_DIR ||= '/tmp/backups'; e.WEB_DIR ||= path.join(root, 'web');
 // Hosts generate keys in their own form. One that is not exactly 32 bytes long is turned into one that is.
 for (const k of ['APP_ENCRYPTION_KEY', 'BACKUP_ENCRYPTION_KEY'] as const) {
