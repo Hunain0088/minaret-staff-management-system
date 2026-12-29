@@ -85,3 +85,23 @@ describe('grace time', () => {
   });
   it('the session names the job of the person', async () => { expect((await t2.phone.get('/auth/session')).body.data.user).toMatchObject({ category: expect.any(String), designation: null }); });
 });
+describe('half day by the time of check-in', () => {
+  const save = (id: string, name: string, halfDayAfter: string | null | undefined, more = {}) => admin1.phone.put(`/org/departments/${id}`, { name, halfDayAfter, ...more }), day = async (d: string, t: string) => { await at(d, t); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); };
+  it('is set for a department and applies only after that minute', async () => {
+    await day('2026-02-23', '08:00'); expect((await save(accounts, 'Accounts', '11:00')).status).toBe(200); expect((await admin1.phone.get('/org/departments')).body.data.map((d: any) => [d.name, d.halfDayAfter]).sort()).toEqual([['Accounts', '11:00'], ['Primary', null]]);
+    await day('2026-02-23', '11:00'); expect((await t2.phone.get('/attendance/today')).body.data.shift.halfDayFrom).toBe('2026-02-23T06:00:00.000Z'); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'LATE', lateMinutes: 120 });
+    await day('2026-02-24', '11:01'); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'HALF_DAY', lateMinutes: 121 });
+    // Staying to the end does not undo it.
+    await day('2026-02-24', '17:05'); expect((await t2.phone.mark('CHECK_OUT')).body.data).toMatchObject({ status: 'HALF_DAY', workedMinutes: 364, earlyMinutes: 0 });
+  });
+  it('can be switched off, and recorded days keep their result', async () => {
+    await day('2026-02-25', '08:00'); expect((await save(accounts, 'Accounts', undefined)).status).toBe(200); expect((await db.department.findUniqueOrThrow({ where: { id: accounts } })).halfDayAfter).toBe('11:00');
+    for (const x of ['9:00', '25:00', '08:30', '17:00']) expect((await save(accounts, 'Accounts', x)).status).toBe(400); expect((await save(accounts, 'Accounts', '')).status).toBe(200);
+    await day('2026-02-25', '11:30'); expect((await t2.phone.mark('CHECK_IN')).body.data.status).toBe('LATE'); expect(await db.attendanceRecord.findFirst({ where: { employeeId: t2.id, date: new Date('2026-02-24T00:00:00Z') } })).toMatchObject({ status: 'HALF_DAY' });
+    expect((await t2.phone.put(`/org/departments/${accounts}`, { name: 'Accounts', halfDayAfter: null })).status).toBe(403);
+  });
+  it('leaves out a time that does not fit the shift, and never cuts into the grace period', async () => {
+    const { halfDayFrom } = await import('../src/lib/schedule.js'), s = { startTime: '09:00', endTime: '17:00', graceMinutes: 30 } as any, f = (halfDayAfter: string | null, more = {}) => halfDayFrom('2026-02-23', { ...s, halfDayAfter, ...more })?.toISOString() ?? null;
+    expect([f(null), f('08:00'), f('09:00'), f('17:00'), f('09:10'), f('11:00')]).toEqual([null, null, null, null, '2026-02-23T04:30:00.000Z', '2026-02-23T06:00:00.000Z']); expect(f('01:00', { startTime: '20:00', endTime: '04:00' })).toBe('2026-02-23T20:00:00.000Z');
+  });
+});

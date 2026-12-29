@@ -4,6 +4,8 @@ import { addDays, fromDbDate, isoWeekday, localInstant, toDbDate } from './clock
 export interface ShiftSnapshot {
   shiftId: string; shiftName: string; versionId: string; startTime: string; endTime: string; graceMinutes: number; earlyLeaveMinutes: number;
   minWorkMinutes: number; halfDayMinutes: number; checkInOpensMinutes: number; checkOutClosesMinutes: number; workingDays: number[];
+  /** HH:MM, from the department. Missing in days recorded before this rule existed. */
+  halfDayAfter?: string | null;
 }
 export type DayKind = 'WORKING' | 'WEEKLY_OFF' | 'HOLIDAY' | 'ON_LEAVE' | 'UNASSIGNED';
 export interface DayPlan { kind: DayKind; shift: ShiftSnapshot | null; label: string | null }
@@ -20,13 +22,20 @@ export function shiftWindow(date: string, s: ShiftSnapshot) {
   };
 }
 
+/** The moment after which a check-in is a half day. A time that is not later than the start of the shift does not fit it and is left out. */
+export function halfDayFrom(date: string, s: ShiftSnapshot) {
+  if (!s.halfDayAfter) return null;
+  const { start, end } = shiftWindow(date, s), at = localInstant(isOvernight(s) && s.halfDayAfter < s.startTime ? addDays(date, 1) : date, s.halfDayAfter);
+  return at > start && at < end ? new Date(Math.max(at.getTime(), start.getTime() + s.graceMinutes * 60_000)) : null;
+}
+
 /**
  * Loads everything needed to answer "what was this employee expected to do on this date?" for a date range.
  * Priority: temporary before regular; employee before department before everyone; newest first.
  */
 export async function loadSchedule(from: string, to: string, tx: Tx = db, regularOnly = false) {
   const f = toDbDate(from), t = toDbDate(to);
-  const [assignments, holidays, leaves] = await Promise.all([
+  const [assignments, holidays, leaves, departments] = await Promise.all([
     tx.shiftAssignment.findMany({
       where: { cancelledAt: null, kind: regularOnly ? 'REGULAR' : undefined, effectiveFrom: { lte: t }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: f } }] },
       include: { shift: { include: { versions: { orderBy: { effectiveFrom: 'desc' } } } } },
@@ -34,7 +43,9 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
     }),
     tx.holiday.findMany({ where: { startDate: { lte: t }, endDate: { gte: f } } }),
     tx.leaveRequest.findMany({ where: { status: 'APPROVED', startDate: { lte: t }, endDate: { gte: f } }, include: { leaveType: true } }),
+    tx.department.findMany({ where: { halfDayAfter: { not: null } }, select: { id: true, halfDayAfter: true } }),
   ]);
+  const halfDay = new Map(departments.map((d) => [d.id, d.halfDayAfter]));
   const rank = (a: (typeof assignments)[number]) => (a.kind === 'TEMPORARY' ? 0 : 3) + { EMPLOYEE: 0, DEPARTMENT: 1, ALL: 2 }[a.scope];
   const sorted = assignments.map((a) => ({ ...a, from: fromDbDate(a.effectiveFrom), to: a.effectiveTo ? fromDbDate(a.effectiveTo) : '9999-12-31' })).sort((a, b) => rank(a) - rank(b));
 
@@ -49,6 +60,7 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
         shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, startTime: v.startTime, endTime: v.endTime, graceMinutes: e.graceMinutes ?? v.graceMinutes,
         earlyLeaveMinutes: v.earlyLeaveMinutes, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes,
         checkInOpensMinutes: v.checkInOpensMinutes, checkOutClosesMinutes: v.checkOutClosesMinutes, workingDays: e.workingDays.length ? e.workingDays : v.workingDays,
+        halfDayAfter: (e.departmentId && halfDay.get(e.departmentId)) || null,
       };
       break;
     }

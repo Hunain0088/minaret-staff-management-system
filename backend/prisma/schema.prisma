@@ -222,6 +222,8 @@ model Department {
   id               String                @id @default(uuid()) @db.Uuid
   name             String                @unique
   active           Boolean               @default(true)
+  /// HH:MM. A check-in after this time is a half day. Empty: no such rule.
+  halfDayAfter     String?
   createdAt        DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime              @updatedAt @db.Timestamptz(3)
   employees        Employee[]

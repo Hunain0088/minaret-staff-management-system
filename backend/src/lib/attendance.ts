@@ -4,7 +4,7 @@ import { addDays, dateRange, formatIsoDate, formatTime, fromDbDate, localDate, m
 import { AppError } from './errors.js';
 import { notify, notifyAdmins, redact } from './audit.js';
 import { getSettings, getState, setState } from './settings.js';
-import { loadSchedule, shiftWindow, type DayPlan, type SchedulableEmployee, type ShiftSnapshot } from './schedule.js';
+import { halfDayFrom, loadSchedule, shiftWindow, type DayPlan, type SchedulableEmployee, type ShiftSnapshot } from './schedule.js';
 
 export interface Computed { status: AttendanceStatus; workedMinutes: number; lateMinutes: number; earlyMinutes: number }
 
@@ -14,11 +14,14 @@ export interface Computed { status: AttendanceStatus; workedMinutes: number; lat
  */
 export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date, checkOut: Date | null, o: { offDay?: boolean; closed?: boolean } = {}): Computed {
   const workedMinutes = checkOut ? Math.max(0, minutesBetween(checkIn, checkOut)) : 0;
-  let lateMinutes = 0, earlyMinutes = 0;
+  let lateMinutes = 0, earlyMinutes = 0, half = false;
   if (shift && !o.offDay) {
     const { start, end } = shiftWindow(date, shift);
     const late = minutesBetween(start, checkIn);
     if (late > shift.graceMinutes) lateMinutes = late;
+    const from = halfDayFrom(date, shift);
+    // Counted in whole minutes, like the grace period: 09:00:40 is still 09:00.
+    half = !!from && minutesBetween(from, checkIn) > 0;
     if (checkOut && checkOut < end) {
       const early = Math.ceil((end.getTime() - checkOut.getTime()) / 60_000);
       if (early > shift.earlyLeaveMinutes) earlyMinutes = early;
@@ -26,6 +29,7 @@ export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date
   }
   const base = { workedMinutes, lateMinutes, earlyMinutes };
   if (!checkOut && o.closed) return { ...base, status: 'MISSING_CHECKOUT' };
+  if (half) return { ...base, status: 'HALF_DAY' };
   if (checkOut && shift && !o.offDay) {
     if (workedMinutes < shift.halfDayMinutes) return { ...base, status: 'HALF_DAY' };
     if (earlyMinutes > 0 || workedMinutes < shift.minWorkMinutes) return { ...base, status: 'EARLY_DEPARTURE' };
@@ -115,7 +119,7 @@ export async function mark(e: Emp, action: 'CHECK_IN' | 'CHECK_OUT', ctx: { user
     await addEvent(tx, r, action, { previous, actorUserId: ctx.userId, deviceId: ctx.deviceId, ip: ctx.ip, key: ctx.key });
     const inn = action === 'CHECK_IN';
     await notify(ctx.userId, { type: action, title: inn ? 'Checked in' : 'Checked out', body: `Recorded at ${formatTime(at)} on ${formatIsoDate(s.date)}.`, link: '/me/attendance' }, tx);
-    if (inn && r.lateMinutes) await notify(ctx.userId, { type: 'LATE_ARRIVAL', title: 'Late arrival', body: `You checked in ${r.lateMinutes} minutes after your shift started.`, link: '/me/attendance' }, tx);
+    if (inn && r.lateMinutes) await notify(ctx.userId, { type: 'LATE_ARRIVAL', title: 'Late arrival', body: `You checked in ${r.lateMinutes} minutes after your shift started.${r.status === 'HALF_DAY' ? ' The day counts as a half day.' : ''}`, link: '/me/attendance' }, tx);
     return r;
   });
   try { return await run(); } catch (err) {

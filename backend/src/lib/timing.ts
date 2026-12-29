@@ -6,7 +6,7 @@ import { audit } from './audit.js';
 import { bad } from './errors.js';
 import { loadSchedule } from './schedule.js';
 
-const zClock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a time');
+export const zClock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a time');
 /** Check-in and check-out time. Left out: the times of the department or the school apply. */
 export const zTiming = z.object({ startTime: zClock, endTime: zClock }).nullish();
 export type Timing = { startTime: string; endTime: string };
