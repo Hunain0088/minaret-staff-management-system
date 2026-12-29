@@ -1,0 +1,26 @@
+# Belongs into a second, PRIVATE repository as .github/workflows/nightly-backup.yml. Never into the public one: the files hold staff data (encrypted).
+# Repository secrets: PORTAL_URL = https://....onrender.com   BACKUP_PULL_KEY = the value from Render
+name: Nightly backup
+on:
+  schedule:
+    - cron: "17 17 * * *" # 10:17 PM in Pakistan
+  workflow_dispatch:
+permissions: {}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wake the portal
+        env: { PORTAL_URL: "${{ secrets.PORTAL_URL }}" }
+        run: curl -fsS --retry 10 --retry-delay 15 --retry-all-errors --max-time 90 "$PORTAL_URL/health"
+      - name: Fetch the encrypted backup
+        env: { PORTAL_URL: "${{ secrets.PORTAL_URL }}", KEY: "${{ secrets.BACKUP_PULL_KEY }}" }
+        run: |
+          printf 'header = "Authorization: Bearer %s"\n' "$KEY" > /tmp/auth
+          curl -fsS -K /tmp/auth --max-time 600 -o "minaret-$(TZ=Asia/Karachi date +%F).msmsbak" "$PORTAL_URL/api/backups/pull"
+          rm /tmp/auth
+          # An encrypted backup starts with these letters. Anything else is an error page.
+          test "$(head -c 7 minaret-*.msmsbak)" = "MSMSBK1"
+      - uses: actions/upload-artifact@v4
+        with: { name: minaret-backup, path: "minaret-*.msmsbak", retention-days: 90, if-no-files-found: error, compression-level: 0 }

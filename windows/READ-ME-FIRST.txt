@@ -1,0 +1,65 @@
+MINARET STAFF PORTAL - WINDOWS
+==============================
+
+CHALANE KA TAREEQA
+1. ZIP par right click karein, "Extract All" chunein. Folder ka naam aur jagah baad mein na badlein.
+2. START.cmd par double click karein.
+   Windows "More info / Run anyway" poochay to theek hai: yeh file kisi company ke sign ke baghair hai.
+3. Aap ko bataya jata hai ke Windows mein kya badlega. Y likhein, phir Windows ke sawal par Yes karein.
+   Agar poochay ke Wi-Fi aap ka apna hai ya nahi: school ya ghar ka ho to Y, warna N.
+4. Pehle Super Admin ka naam likhein. ID aur password screen par aayenge.
+5. Browser khulega. Naam ya ID aur password se login karein, phir "Request approval" dabayein.
+   Browser mein jo code aaye woh kaali window mein likhein.
+6. Phone par Google Authenticator ya Microsoft Authenticator se QR code scan karein.
+   Yeh code sirf pehli dafa device setup par lagta hai. Us ke baad sirf naam ya ID aur password.
+   Is liye Super Admin ka password mazboot rakhein aur kisi ko na dein.
+
+NAYA ADMIN BANANE KA TAREEQA
+CREATE-ADMIN.cmd chalayein (ya ADMIN-TOOLS, option 1): qisam, ID, naam aur password likhein.
+Super Admin zyada se zyada 2 ho sakte hain. Pehla (main) Super Admin website se doosra bana ya hata sakta hai. School Administration jitne chahein.
+
+PHONE JORNE KA TAREEQA
+0. Router mein is computer ka IP address reserve (fixed) kar dein. Address badla to phones ko dobara approve karna hoga.
+1. Phone ko usi Wi-Fi par lagayein jis par yeh computer hai.
+2. Phone ke browser mein woh IP address kholein jo START.cmd dikhata hai, maslan http://192.168.1.20
+   (IP & Network page par QR code bhi hai.)
+3. "Login" dabayein. Browser "not private" ki warning de to Advanced, phir Proceed dabayein.
+   Sirf school ke Wi-Fi par aur sirf isi server ke IP address ke liye. Warning khatam karni ho to usi page se certificate lagayein (zyada mehfooz).
+4. Teacher apne naam ya ID se login karta hai. Super Admin ke paas "New login detected" aata hai: code milayein aur Approve dabayein. Teacher khud login ho jata hai.
+   Us ke baad teacher ka phone 30 din tak baghair password ke khulta hai. Is liye phone par screen lock zaroor ho.
+   Phone gum ho jaye to foran Device Management mein Revoke karein.
+5. Approve hone par us mobile ka MAC address save ho jata hai. Phir account sirf usi mobile par khulta hai.
+   Agar MAC address badal jaye to teacher dobara login kare: "New address" ki request aati hai, Approve ya Reject karein.
+   Purana address aur sara record mehfooz rehta hai.
+
+NAYE PHONE YA LAPTOP PAR LOGIN
+Teacher naye device par login karta hai, request Super Admin ke paas aati hai. Approve hote hi purana device khud logout ho jata hai.
+Agar us laptop ya phone par pehle se kisi aur ka account ho to request mein us ka naam likha aata hai. Approve karein to dono accounts chalte hain.
+Password bhool jaye: login page par "Forgot password?". Request Super Admin ke paas aati hai, code mila kar Approve karein.
+Super Admin khud bhool jaye: ADMIN-TOOLS, option 3.
+Har department ki alag leave: Leave Management > Leave by department.
+Check-in/check-out time aur naya department: account banate waqt usi form mein.
+Sab accounts aur un ke password: Accounts page (sirf Super Admin).
+
+PURANE VERSION SE UPDATE
+Nayi ZIP Extract karein aur us ka START.cmd chalayein. Purana server khud band ho kar badal jata hai. Data mehfooz rehta hai.
+Program apni jagah copy ho jata hai, is ke baad Downloads wala folder delete kar sakte hain.
+Rozana Desktop ke "Minaret Staff Portal" shortcut se chalayein.
+
+FILES
+START.cmd         server chalata hai (pehli dafa setup bhi)
+CREATE-ADMIN.cmd  naya admin account banata hai (Super Admin ya School Administration)
+RESET-ALL-DATA.cmd  sara staff data hata kar naya Super Admin banata hai (DELETE likhna parta hai)
+STOP.cmd          server band karta hai. Computer band karne se pehle chalayein.
+ADMIN-TOOLS.cmd   password recover, device approve, naya network, backup, MAC address
+REMOVE.cmd        Windows mein ki gayi tabdeeliyan wapas leta hai (data mehfooz rehta hai)
+
+ZAROORI BAATEIN
+- Computer band ya sleep mein hoga to koi attendance nahi laga sakega.
+- Router mein is computer ka IP fixed (reserve) karwa dein.
+- Data yahan hai: %LOCALAPPDATA%\MinaretStaffPortal
+  Us folder ki config.json mein backupKey hai. Is ki copy kisi mehfooz jagah rakhein:
+  is ke baghair backup nahi khulta.
+- Agar computer doosre Wi-Fi par jaye to ADMIN-TOOLS, option 5 chalayein.
+
+Details in English: docs/WINDOWS.md in the project ZIP.

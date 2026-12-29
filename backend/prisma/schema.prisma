@@ -1,0 +1,729 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+  ARCHIVED
+}
+
+enum EmployeeCategory {
+  TEACHER
+  COORDINATOR
+  ACCOUNTANT
+  RECEPTION
+  ADMINISTRATIVE
+  IT
+  SECURITY
+  SUPPORT
+  OTHER
+}
+
+enum EmploymentType {
+  PERMANENT
+  CONTRACT
+  PART_TIME
+  VISITING
+  PROBATION
+}
+
+enum SessionStage {
+  PASSWORD_CHANGE
+  DEVICE_REQUEST
+  DEVICE_PENDING
+  DEVICE_ENROLL
+  DEVICE_VERIFY
+  MFA_SETUP
+  MFA_VERIFY
+  FULL
+}
+
+enum DeviceStatus {
+  PENDING
+  APPROVED
+  ACTIVE
+  REJECTED
+  REVOKED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum DeviceRequestType {
+  INITIAL
+  REPLACEMENT
+}
+
+enum NetworkKind {
+  ALLOW
+  BLOCK
+}
+
+enum ShiftType {
+  MORNING
+  EVENING
+  NIGHT
+  RAMADAN
+  OTHER
+}
+
+enum AssignmentScope {
+  ALL
+  DEPARTMENT
+  EMPLOYEE
+}
+
+enum AssignmentKind {
+  REGULAR
+  TEMPORARY
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  HALF_DAY
+  EARLY_DEPARTURE
+  ON_LEAVE
+  HOLIDAY
+  WEEKLY_OFF
+  MISSING_CHECKOUT
+}
+
+enum AttendanceEventType {
+  CHECK_IN
+  CHECK_OUT
+  DAY_CLOSED
+  CORRECTION
+  LEAVE_APPLIED
+  HOLIDAY_APPLIED
+}
+
+enum CorrectionType {
+  MISSING_CHECK_IN
+  MISSING_CHECK_OUT
+  INCORRECT_STATUS
+  EXCEPTIONAL
+}
+
+enum Audience {
+  ALL
+  ROLE
+  DEPARTMENT
+}
+
+enum BackupKind {
+  DAILY
+  WEEKLY
+  MANUAL
+  PRE_RESTORE
+}
+
+enum BackupStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+model Role {
+  key         String           @id
+  name        String
+  description String
+  users       User[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  key       String           @id
+  name      String
+  group     String
+  /// Permissions marked superOnly can never be granted to another role or user.
+  superOnly Boolean          @default(false)
+  roles     RolePermission[]
+  users     UserPermission[]
+}
+
+model RolePermission {
+  roleKey       String
+  permissionKey String
+  role          Role       @relation(fields: [roleKey], references: [key], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([roleKey, permissionKey])
+}
+
+/// Permissions a Super Administrator has granted to one School Administration account.
+model UserPermission {
+  userId        String     @db.Uuid
+  permissionKey String
+  grantedById   String?    @db.Uuid
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  user          User       @relation(fields: [userId], references: [id])
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([userId, permissionKey])
+}
+
+/// Departments whose staff an administration account is authorized to see.
+model UserDepartmentScope {
+  userId       String     @db.Uuid
+  departmentId String     @db.Uuid
+  user         User       @relation(fields: [userId], references: [id])
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  @@id([userId, departmentId])
+}
+
+model User {
+  id                    String                @id @default(uuid()) @db.Uuid
+  roleKey               String
+  /// 1 or 2 for the two Super Administrators, null for everyone else. Unique + CHECK enforce the limit of two.
+  superAdminSlot        Int?                  @unique
+  status                AccountStatus         @default(ACTIVE)
+  passwordHash          String
+  /// Encrypted copy for the Accounts page of Super Administrators. Null when unknown and always null for Super Administrators.
+  passwordEnc           String?
+  mustChangePassword    Boolean               @default(false)
+  tempPasswordExpiresAt DateTime?             @db.Timestamptz(3)
+  passwordChangedAt     DateTime?             @db.Timestamptz(3)
+  failedLoginCount      Int                   @default(0)
+  lockedUntil           DateTime?             @db.Timestamptz(3)
+  lastLoginAt           DateTime?             @db.Timestamptz(3)
+  mfaSecretEnc          String?
+  mfaEnabledAt          DateTime?             @db.Timestamptz(3)
+  mfaLastCounter        Int?
+  allDepartments        Boolean               @default(false)
+  createdAt             DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime              @updatedAt @db.Timestamptz(3)
+  role                  Role                  @relation(fields: [roleKey], references: [key])
+  employee              Employee?
+  permissions           UserPermission[]
+  scopes                UserDepartmentScope[]
+  devices               Device[]
+  sessions              Session[] @relation("SessionOwner")
+  passwordRequests      PasswordRequest[]
+  viewedIn              Session[]             @relation("ViewAs")
+  notifications         Notification[]
+}
+
+model Department {
+  id               String                @id @default(uuid()) @db.Uuid
+  name             String                @unique
+  active           Boolean               @default(true)
+  createdAt        DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime              @updatedAt @db.Timestamptz(3)
+  employees        Employee[]
+  scopes           UserDepartmentScope[]
+  holidays         Holiday[]
+  shiftAssignments ShiftAssignment[]
+  leaveRules       LeaveRule[]
+}
+
+model Designation {
+  id        String     @id @default(uuid()) @db.Uuid
+  name      String     @unique
+  active    Boolean    @default(true)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(3)
+  employees Employee[]
+}
+
+model Employee {
+  id               String                        @id @default(uuid()) @db.Uuid
+  userId           String                        @unique @db.Uuid
+  employeeCode     String                        @unique
+  fullName         String
+  phone            String?
+  email            String?
+  category         EmployeeCategory              @default(OTHER)
+  employmentType   EmploymentType                @default(PERMANENT)
+  joiningDate      DateTime                      @db.Date
+  leavingDate      DateTime?                     @db.Date
+  /// ISO weekdays (1 = Monday). Empty means "use the assigned shift's working days".
+  workingDays      Int[]
+  attendanceExempt Boolean                       @default(false)
+  departmentId     String?                       @db.Uuid
+  designationId    String?                       @db.Uuid
+  createdAt        DateTime                      @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime                      @updatedAt @db.Timestamptz(3)
+  user             User                          @relation(fields: [userId], references: [id])
+  department       Department?                   @relation(fields: [departmentId], references: [id])
+  designation      Designation?                  @relation(fields: [designationId], references: [id])
+  photo            EmployeePhoto?
+  shiftAssignments ShiftAssignment[]
+  attendance       AttendanceRecord[]
+  corrections      AttendanceCorrectionRequest[]
+  leaveBalances    LeaveBalance[]
+  leaveRequests    LeaveRequest[]
+
+  @@index([departmentId])
+  @@index([fullName])
+}
+
+model EmployeePhoto {
+  employeeId String   @id @db.Uuid
+  mime       String
+  data       Bytes
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Device {
+  id             String                     @id @default(uuid()) @db.Uuid
+  userId         String                     @db.Uuid
+  status         DeviceStatus               @default(PENDING)
+  label          String
+  platform       String
+  /// SHA-256 of a random secret held only in this browser's HttpOnly cookie.
+  tokenHash      String
+  /// Hardware address of the Wi-Fi adapter as the server sees it, or "SERVER" for the server's own computer.
+  macAddress     String?
+  ipAddress      String?
+  addressSetAt   DateTime?                  @db.Timestamptz(3)
+  /// When the authenticator code was entered on this device. Only for Super Administrators.
+  mfaVerifiedAt  DateTime?                  @db.Timestamptz(3)
+  /// The last sign-in with the password on this device.
+  passwordAt     DateTime?                  @db.Timestamptz(3)
+  /// A new address that waits for a decision, or was rejected.
+  newMac         String?
+  newIp          String?
+  newCode        String?
+  newAt          DateTime?                  @db.Timestamptz(3)
+  newState       RequestStatus?
+  addresses      DeviceAddress[]
+  enrolledAt     DateTime?                  @db.Timestamptz(3)
+  lastVerifiedAt DateTime?                  @db.Timestamptz(3)
+  revokedAt      DateTime?                  @db.Timestamptz(3)
+  revokedReason  String?
+  createdAt      DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime                   @updatedAt @db.Timestamptz(3)
+  user           User                       @relation(fields: [userId], references: [id])
+  credential     DeviceCredential?
+  request        DeviceRegistrationRequest?
+  sessions       Session[]
+
+  @@index([userId, status])
+  @@index([macAddress])
+}
+
+/// A password chosen on the sign-in page, waiting for a Super Administrator. The password columns are emptied by the decision.
+model PasswordRequest {
+  id           String        @id @default(uuid()) @db.Uuid
+  userId       String        @db.Uuid
+  tokenHash    String        @unique
+  passwordHash String?
+  passwordEnc  String?
+  code         String
+  ip           String
+  platform     String
+  status       RequestStatus @default(PENDING)
+  decidedById  String?       @db.Uuid
+  decidedAt    DateTime?     @db.Timestamptz(3)
+  createdAt    DateTime      @db.Timestamptz(3)
+  user         User          @relation(fields: [userId], references: [id])
+}
+
+/// Addresses a device had before the present one.
+model DeviceAddress {
+  id          String    @id @default(uuid()) @db.Uuid
+  deviceId    String    @db.Uuid
+  macAddress  String?
+  ipAddress   String?
+  since       DateTime? @db.Timestamptz(3)
+  until       DateTime  @db.Timestamptz(3)
+  decidedById String?   @db.Uuid
+  device      Device    @relation(fields: [deviceId], references: [id])
+
+  @@index([deviceId])
+}
+
+/// Leave of one department, where it differs from the general rule. days = null: the general number.
+model LeaveRule {
+  id           String     @id @default(uuid()) @db.Uuid
+  leaveTypeId  String     @db.Uuid
+  departmentId String     @db.Uuid
+  days         Int?
+  allowed      Boolean    @default(true)
+  leaveType    LeaveType  @relation(fields: [leaveTypeId], references: [id])
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  @@unique([leaveTypeId, departmentId])
+}
+
+model DeviceCredential {
+  /// KEY: a key kept by the browser. WEBAUTHN: registered with a fingerprint or PIN by an earlier version, replaced at the next use.
+  kind         String    @default("KEY")
+  id           String    @id @default(uuid()) @db.Uuid
+  deviceId     String    @unique @db.Uuid
+  credentialId String    @unique
+  publicKey    Bytes
+  counter      BigInt    @default(0)
+  transports   String[]
+  /// True when the authenticator reports that the passkey can be synchronized to other devices.
+  syncable     Boolean
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  disabledAt   DateTime? @db.Timestamptz(3)
+  device       Device    @relation(fields: [deviceId], references: [id])
+}
+
+model DeviceRegistrationRequest {
+  id               String            @id @default(uuid()) @db.Uuid
+  deviceId         String            @unique @db.Uuid
+  type             DeviceRequestType
+  status           RequestStatus     @default(PENDING)
+  verificationCode String
+  requestIp        String
+  decidedById      String?           @db.Uuid
+  decidedAt        DateTime?         @db.Timestamptz(3)
+  decisionReason   String?
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  device           Device            @relation(fields: [deviceId], references: [id])
+
+  @@index([status])
+}
+
+model Session {
+  id                 String       @id @default(uuid()) @db.Uuid
+  tokenHash          String       @unique
+  userId             String       @db.Uuid
+  deviceId           String?      @db.Uuid
+  stage              SessionStage
+  csrfToken          String
+  ip                 String
+  challenge          String?
+  challengePurpose   String?
+  challengeExpiresAt DateTime?    @db.Timestamptz(3)
+  pendingMfaEnc      String?
+  reauthAt           DateTime?    @db.Timestamptz(3)
+  lastSeenAt         DateTime     @default(now()) @db.Timestamptz(3)
+  expiresAt          DateTime     @db.Timestamptz(3)
+  revokedAt          DateTime?    @db.Timestamptz(3)
+  revokedReason      String?
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  /// Set while a Super Administrator looks at this account. "userId" stays the administrator.
+  viewAsUserId       String?      @db.Uuid
+  /// Opened by the registered phone alone, without the password.
+  byDevice           Boolean      @default(false)
+  viewAs             User?        @relation("ViewAs", fields: [viewAsUserId], references: [id])
+  user               User         @relation("SessionOwner", fields: [userId], references: [id])
+  device             Device?      @relation(fields: [deviceId], references: [id])
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuthorizedNetwork {
+  id        String      @id @default(uuid()) @db.Uuid
+  cidr      String      @unique
+  label     String
+  kind      NetworkKind @default(ALLOW)
+  enabled   Boolean     @default(true)
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime    @updatedAt @db.Timestamptz(3)
+}
+
+model Shift {
+  id          String            @id @default(uuid()) @db.Uuid
+  name        String            @unique
+  type        ShiftType
+  active      Boolean           @default(true)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
+  versions    ShiftVersion[]
+  assignments ShiftAssignment[]
+}
+
+/// Shift rules are never edited in place: every change is a new version with an effective date.
+model ShiftVersion {
+  id                    String   @id @default(uuid()) @db.Uuid
+  shiftId               String   @db.Uuid
+  effectiveFrom         DateTime @db.Date
+  startTime             String
+  endTime               String
+  graceMinutes          Int
+  earlyLeaveMinutes     Int
+  minWorkMinutes        Int
+  halfDayMinutes        Int
+  checkInOpensMinutes   Int
+  checkOutClosesMinutes Int
+  workingDays           Int[]
+  createdById           String?  @db.Uuid
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+  shift                 Shift    @relation(fields: [shiftId], references: [id])
+
+  @@unique([shiftId, effectiveFrom])
+}
+
+model ShiftAssignment {
+  id            String          @id @default(uuid()) @db.Uuid
+  shiftId       String          @db.Uuid
+  scope         AssignmentScope
+  kind          AssignmentKind  @default(REGULAR)
+  departmentId  String?         @db.Uuid
+  employeeId    String?         @db.Uuid
+  effectiveFrom DateTime        @db.Date
+  effectiveTo   DateTime?       @db.Date
+  note          String?
+  createdById   String?         @db.Uuid
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  cancelledAt   DateTime?       @db.Timestamptz(3)
+  shift         Shift           @relation(fields: [shiftId], references: [id])
+  department    Department?     @relation(fields: [departmentId], references: [id])
+  employee      Employee?       @relation(fields: [employeeId], references: [id])
+
+  @@index([employeeId])
+  @@index([departmentId])
+}
+
+model AttendanceRecord {
+  id               String            @id @default(uuid()) @db.Uuid
+  employeeId       String            @db.Uuid
+  date             DateTime          @db.Date
+  checkInAt        DateTime?         @db.Timestamptz(3)
+  checkOutAt       DateTime?         @db.Timestamptz(3)
+  checkInDeviceId  String?           @db.Uuid
+  checkOutDeviceId String?           @db.Uuid
+  checkInIp        String?
+  checkOutIp       String?
+  shiftId          String?           @db.Uuid
+  /// Copy of the shift rules used, so later shift edits cannot change history.
+  shiftSnapshot    Json?
+  workedMinutes    Int               @default(0)
+  lateMinutes      Int               @default(0)
+  earlyMinutes     Int               @default(0)
+  status           AttendanceStatus
+  note             String?
+  finalized        Boolean           @default(false)
+  corrected        Boolean           @default(false)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+  employee         Employee          @relation(fields: [employeeId], references: [id])
+  events           AttendanceEvent[]
+
+  @@unique([employeeId, date])
+  @@index([date, status])
+}
+
+/// Append-only history of everything that happened to an attendance record.
+model AttendanceEvent {
+  id             String              @id @default(uuid()) @db.Uuid
+  recordId       String              @db.Uuid
+  type           AttendanceEventType
+  idempotencyKey String?             @unique
+  occurredAt     DateTime            @db.Timestamptz(3)
+  actorUserId    String?             @db.Uuid
+  deviceId       String?             @db.Uuid
+  ip             String?
+  previous       Json?
+  current        Json
+  reason         String?
+  record         AttendanceRecord    @relation(fields: [recordId], references: [id])
+
+  @@index([recordId])
+  @@index([occurredAt])
+}
+
+model AttendanceCorrectionRequest {
+  id                String            @id @default(uuid()) @db.Uuid
+  employeeId        String            @db.Uuid
+  date              DateTime          @db.Date
+  type              CorrectionType
+  reason            String
+  requestedCheckIn  DateTime?         @db.Timestamptz(3)
+  requestedCheckOut DateTime?         @db.Timestamptz(3)
+  requestedStatus   AttendanceStatus?
+  status            RequestStatus     @default(PENDING)
+  submittedById     String            @db.Uuid
+  previousRecord    Json?
+  updatedRecord     Json?
+  decidedById       String?           @db.Uuid
+  decidedAt         DateTime?         @db.Timestamptz(3)
+  decisionReason    String?
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  employee          Employee          @relation(fields: [employeeId], references: [id])
+
+  @@index([status])
+  @@index([employeeId, date])
+}
+
+model LeaveType {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String         @unique
+  tracksBalance Boolean        @default(true)
+  defaultDays   Int            @default(0)
+  active        Boolean        @default(true)
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+  balances      LeaveBalance[]
+  requests      LeaveRequest[]
+  rules         LeaveRule[]
+}
+
+model LeaveBalance {
+  id          String    @id @default(uuid()) @db.Uuid
+  employeeId  String    @db.Uuid
+  leaveTypeId String    @db.Uuid
+  year        Int
+  allocated   Int
+  used        Int       @default(0)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  employee    Employee  @relation(fields: [employeeId], references: [id])
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id])
+
+  @@unique([employeeId, leaveTypeId, year])
+}
+
+model LeaveRequest {
+  id             String        @id @default(uuid()) @db.Uuid
+  employeeId     String        @db.Uuid
+  leaveTypeId    String        @db.Uuid
+  startDate      DateTime      @db.Date
+  endDate        DateTime      @db.Date
+  days           Int
+  reason         String
+  status         RequestStatus @default(PENDING)
+  decidedById    String?       @db.Uuid
+  decidedAt      DateTime?     @db.Timestamptz(3)
+  decisionReason String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  employee       Employee      @relation(fields: [employeeId], references: [id])
+  leaveType      LeaveType     @relation(fields: [leaveTypeId], references: [id])
+
+  @@index([status])
+  @@index([startDate, endDate])
+}
+
+model Holiday {
+  id           String      @id @default(uuid()) @db.Uuid
+  name         String
+  startDate    DateTime    @db.Date
+  endDate      DateTime    @db.Date
+  departmentId String?     @db.Uuid
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
+  department   Department? @relation(fields: [departmentId], references: [id])
+
+  @@index([startDate, endDate])
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  type      String
+  title     String
+  body      String
+  link      String?
+  /// Prevents the same reminder being created twice.
+  dedupeKey String?   @unique
+  readAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+}
+
+model Announcement {
+  id            String    @id @default(uuid()) @db.Uuid
+  title         String
+  body          String
+  maintenance   Boolean   @default(false)
+  audience      Audience  @default(ALL)
+  roleKey       String?
+  departmentIds String[]  @db.Uuid
+  expiresAt     DateTime? @db.Timestamptz(3)
+  createdById   String    @db.Uuid
+  createdByName String
+  withdrawnAt   DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+}
+
+/// Append-only. Authentication, device and network events.
+model SecurityEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  type       String
+  severity   String
+  result     String
+  userId     String?  @db.Uuid
+  identifier String?
+  ip         String?
+  detail     Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+}
+
+/// Append-only. Administrative changes.
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @db.Uuid
+  actorLabel  String
+  action      String
+  entity      String
+  entityId    String?
+  result      String   @default("SUCCESS")
+  reason      String?
+  ip          String?
+  detail      Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model BrandAsset {
+  key       String   @id
+  mime      String
+  data      Bytes
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model Policy {
+  slug         String    @id
+  title        String
+  body         String
+  version      Int       @default(1)
+  approvedAt   DateTime? @db.Timestamptz(3)
+  approvedById String?   @db.Uuid
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+}
+
+model BackupRecord {
+  id            String       @id @default(uuid()) @db.Uuid
+  kind          BackupKind
+  status        BackupStatus @default(RUNNING)
+  fileName      String       @unique
+  sizeBytes     BigInt?
+  sha256        String?
+  schemaVersion String?
+  verifiedAt    DateTime?    @db.Timestamptz(3)
+  externalCopy  Boolean      @default(false)
+  error         String?
+  startedById   String?      @db.Uuid
+  startedAt     DateTime     @default(now()) @db.Timestamptz(3)
+  finishedAt    DateTime?    @db.Timestamptz(3)
+  deletedAt     DateTime?    @db.Timestamptz(3)
+
+  @@index([startedAt])
+}

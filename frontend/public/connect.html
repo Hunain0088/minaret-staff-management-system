@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Login | Minaret Staff Portal</title><link rel="stylesheet" href="/connect.css"></head>
+<body><header><div class="logo"><img src="/logo.png" alt="Minaret Education System"></div></header>
+<main><h1>Staff Portal</h1><p id="state" class="state" role="status">Opening the portal…</p>
+<section id="blocked" hidden><h2>This network is not authorized</h2><p>Connect to the school's staff Wi-Fi, turn off mobile data and any VPN, then open this page again. If you are on the right Wi-Fi, show administration this address: <b class="ip"></b></p></section>
+<section id="login" hidden><a class="btn big" id="home" href="#">Login</a>
+<p>The browser may say that the connection is not private. For this address you can continue:</p>
+<p data-os="android">Tap <b>Advanced</b>, then <b>Proceed to <span class="host"></span></b>.</p>
+<p data-os="ios">Tap <b>Show Details</b>, then <b>visit this website</b>, and confirm.</p>
+<p data-os="windows">Click <b>Advanced</b>, then <b>Continue to <span class="host"></span></b>.</p>
+<p data-os="other">Open the details of the warning and continue to <b class="host"></b>.</p>
+<p>Do this only on the school's Wi-Fi and only when the address is exactly <b class="host"></b>.</p></section>
+<details id="help" hidden><summary>Remove the warning (safer)</summary><p>With the school's certificate the browser recognises the school server, and a false server cannot pretend to be it. It works for this one server only.</p><p><a class="btn plain" href="/msms-ca.crt">Download certificate</a></p>
+<div data-os="android">Open <b>Settings</b> and search for <b>CA certificate</b>. (Usually Security, then More security settings, then Install from phone storage.) Choose <b>Install anyway</b> and pick <b>msms-ca.crt</b>.</div>
+<div data-os="ios">Open this page in <b>Safari</b> and allow the download. Then: <b>Settings</b>, General, VPN &amp; Device Management, install the profile. Then: Settings, General, About, <b>Certificate Trust Settings</b>, and turn it on.</div>
+<div data-os="windows">Open the file, choose <b>Install Certificate</b>, <b>Current User</b>, <b>Place all certificates in the following store</b>, <b>Trusted Root Certification Authorities</b>. Then close and reopen the browser.</div>
+<div data-os="other">Open the file and mark it as trusted for websites. On a Mac: Keychain Access, open the certificate, Trust, Always Trust.</div></details>
+<details id="help2" hidden><summary>It does not open</summary><ul><li>Turn off mobile data and any VPN.</li><li>Check that the phone and the server are on the same Wi-Fi, not a guest network.</li><li>Use Chrome on Android and Safari on iPhone.</li></ul></details>
+<p class="foot">This device's address: <b class="ip">…</b><br>Portal address: <b id="name">…</b></p>
+</main>
+<script src="/connect.js"></script></body></html>

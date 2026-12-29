@@ -1,0 +1,32 @@
+# Cloud version: website and API in one container. Used by Render (render.yaml). For a server inside the school see docs/INSTALLATION.md.
+FROM node:22-alpine3.23 AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build && rm -f dist/connect.*
+
+FROM node:22-alpine3.23 AS api
+WORKDIR /app
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY backend/prisma.config.ts backend/tsconfig.json backend/tsconfig.build.json ./
+COPY backend/prisma ./prisma
+COPY backend/src ./src
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-alpine3.23
+# The backup programs may be newer than the database, never older.
+RUN apk add --no-cache postgresql18-client ca-certificates tini tzdata
+ENV NODE_ENV=production NODE_OPTIONS="--enable-source-maps --max-old-space-size=320"
+WORKDIR /app
+COPY --from=api /app/node_modules ./node_modules
+COPY --from=api /app/dist ./dist
+COPY --from=api /app/prisma ./prisma
+COPY backend/assets ./assets
+COPY backend/package.json backend/prisma.config.ts ./
+COPY --from=web /web/dist ./web
+USER node
+EXPOSE 10000
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "dist/cloud/main.js"]

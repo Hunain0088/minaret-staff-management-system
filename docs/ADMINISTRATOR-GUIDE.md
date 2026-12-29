@@ -1,0 +1,87 @@
+# Administrator guide
+
+## Access levels
+
+- **Super Administrator:** at most two people, full control. The first one is the **main Super Administrator**. Only that person adds and removes the other one: Accounts > Create account > Access level, or "Make Super Admin" / "Remove Super Admin" on a profile. Removing takes effect at once and keeps all records. Nobody can remove the main one or reset that password on the website; that is done on the server computer.
+- **School Administration:** made on the website, or on the server with `CREATE-ADMIN.cmd` or `create-admin --id --name` (then for all departments). Sees only the departments you choose, and does only what you allow.
+- **Employee:** own information only.
+
+Nobody can approve their own device, leave or correction. The other administrator must do it.
+
+## Everyday tasks
+
+**Add an employee.** Staff Management > Add employee. Use the real full name: the person signs in with it, or with the Employee ID. If two people have the same name, both must use the ID. School Administration can also create accounts for ordinary staff.
+
+**Open any account (Super Administrator).** Profile > **Open account**, then confirm with your own password. You see the portal exactly as that person does. A gold bar stays on every page; **Back to my account** ends it. You can look at everything but change nothing: attendance, leave and passwords stay the person's own. The employee is notified and the audit log records your name. The other Super Administrator's account cannot be opened. To sign in for someone who forgot the password, reset it instead.
+
+**Passwords.** Type the password yourself or let the server make one. The person is not asked to change it; they can do so on My Profile.
+
+**Accounts (Super Administrator).** All accounts in one list. **Show passwords** asks for your own password and code, then shows the passwords of all staff accounts; every look is in the audit log. Passwords set before this version show as "Not saved" until they are changed. Super Administrators' own passwords are never shown.
+
+**New login detected.** When someone signs in on a new phone or computer, a notice appears on every page of a Super Administrator. Ask the person for the code, then **Approve** or **Reject**. The old device keeps working until you approve; then it is signed out at once and the new one is signed in by itself.
+
+**Forgot password.** The person chooses a new password on the sign-in page and tells you the code. The same kind of notice appears: compare the code, then Approve. You can also set a password yourself on the Accounts page. A Super Administrator who forgot the own password uses ADMIN-TOOLS, option 3 (`recover-account`).
+
+**A device with two accounts.** If a computer or phone already has another account, the request says whose it is. You decide: after Approve both accounts work on that device, after Reject only the first. Turn this warning off in System Settings > Security if a Wi-Fi extender makes several phones look like one.
+
+**One phone for each account (MAC address).** When a phone is registered, the server saves its Wi-Fi hardware (MAC) address. Sign-in, check-in and check-out work only when the phone key, the MAC address and the approval all match. A refused attempt appears in the security log with both addresses, and administrators are notified.
+- A phone keeps the same MAC address on one Wi-Fi unless the Wi-Fi was forgotten, the phone was reset, or its private address was set to rotate. Then the person signs in as usual and a **New address** notice appears with Approve and Reject. Compare the code first. Approve saves the new address; the old one stays under Device Management > Activity, and attendance, leave and all other records are not touched. After Reject the old address stays valid. The same buttons are in the security log entry while a request waits.
+- System Settings > Security > "What must match the registered phone" also offers MAC **and** IP address. Choose it only if the router reserves a fixed IP address for every phone.
+- Shut out yourself? On the server: `accept-address --id MES-0001`, or `address-check --mode OFF` (on Windows: ADMIN-TOOLS, options 8 and 9).
+
+**Excel.** Staff, live attendance, history, corrections, leave, devices, security log, every report and each employee's own attendance have an **Excel** button. Dates, times and hours are real Excel values, so they can be sorted, filtered and added up.
+
+**Add many employees.** Employees > Import. Download the Excel template, fill one row for each person, check the file, then import. CSV works too. If any row is wrong, nothing is saved. Departments and designations must exist first.
+
+**Approve a device.** Device requests. Have the employee in front of you holding the device. Approve only if the code on their screen matches yours. This check is what stops one person registering for another.
+
+**Replace a lost or changed phone.** Confirm who the person is. Devices > Replace. The old phone stops working at once. The employee signs in on the new phone and you approve it.
+
+**Leave of each department.** Under Leave > Leave by department, "All departments" holds the general yearly days. Choose a department to give it other days, or to take a leave type away from it. A change also applies to this year's allocations, except those you set for one person and those where more days are already used. Requests can be shown for one department.
+
+**Times and departments while creating an account.** The form has a check-in and a check-out time and "+ New department". Without a change, the times of the department or the school apply. Changed times count from today; earlier days keep the old ones.
+
+**Phones open directly.** An employee's registered phone opens the portal without the password for 30 days; change it in System Settings > Security (0 = always ask). Lost phone: Device Management > Revoke, at once.
+
+**Authenticator code.** A Super Administrator enters it once when setting up a device. Afterwards the name or ID and the password are enough on that device, also for confirming sensitive actions. So choose a strong password and never share it.
+
+**Leave and corrections.** Approve or reject under Leave and Corrections. Rejecting needs a reason. The original attendance record is always kept; open any record to see its history.
+
+**Forgotten password.** Open the profile > Reset password. Nobody can see an existing password.
+
+**Someone leaves.** Profile > Deactivate, later Archive. Sign-in and device end at once. All attendance history stays.
+
+## Shifts
+
+Add a shift, then assign it to all staff, a department or one employee. Without a shift nobody can check in.
+
+- To change hours, use **Change rules** and pick the date the new hours start. Past attendance does not change.
+- For Ramadan, add a Ramadan shift and assign it as **Temporary** with start and end dates. Normal hours return by themselves.
+- Temporary comes before regular; one employee before a department; a department before all staff.
+
+## How the status of a day is decided
+
+| Status | Rule, in this order |
+|---|---|
+| No check-out | Checked in, but no check-out before the closing time |
+| Half day | Worked less than the half-day limit |
+| Early departure | Left before the shift end (beyond the allowance), or worked less than the minimum |
+| Late | Checked in after the grace period |
+| Present | None of the above |
+| Holiday, Weekly off, On leave, Absent | No check-in, depending on the calendar and approved leave |
+
+Late and early minutes are always recorded, even when another status is shown. Someone who was late and also left early appears in both reports.
+
+Days are closed automatically once the check-out time has passed. If the server was off, missed days are closed when it starts again.
+
+## Giving an administration account more permissions
+
+Open the person's profile > Access. Choose **School Administration**, their departments and the extra permissions. To give a permission to all administration staff, use Roles and permissions. Accounts, networks, settings and backups are reserved for Super Administrators and cannot be given to others.
+
+## Changing a Super Administrator
+
+The main Super Administrator does it on the website (profile > Remove Super Admin). To replace the main one, on the server: `sudo ./deploy/msms remove-super-admin --id MES-0001`. The other Super Administrator then becomes the main one; `create-super-admin` makes a new one.
+
+## Look at these every day
+
+The dashboard shows late arrivals, pending requests, blocked sign-ins, the server clock and the last backup. A red **Check** label needs action.

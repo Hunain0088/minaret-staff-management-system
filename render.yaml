@@ -1,0 +1,34 @@
+# Render reads this file: New > Blueprint > choose this repository. Everything here is on the free plan.
+services:
+  - type: web
+    name: minaret-staff-portal
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: commit
+    healthCheckPath: /health
+    envVars:
+      - key: DEPLOYMENT
+        value: cloud
+      # Render's front door (Cloudflare) writes the visitor's address here and drops one that a visitor made up.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Random values, made by Render once. Copy BACKUP_ENCRYPTION_KEY to a safe place outside Render.
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true
+      - key: BACKUP_ENCRYPTION_KEY
+        generateValue: true
+      - key: BACKUP_PULL_KEY
+        generateValue: true
+      # First sign-in of the main Super Administrator. Read it in the Render dashboard, then change it on the profile page.
+      - key: FIRST_ADMIN_PASSWORD
+        generateValue: true
+      # Asked when the blueprint is created.
+      - key: FIRST_ADMIN_ID
+        sync: false
+      - key: FIRST_ADMIN_NAME
+        sync: false
+      # Connection string of the database owner, from Neon.
+      - key: DATABASE_ADMIN_URL
+        sync: false

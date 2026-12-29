@@ -1,0 +1,63 @@
+import { db, type Tx } from '../db.js';
+import { addDays, fromDbDate, isoWeekday, localInstant, toDbDate } from './clock.js';
+
+export interface ShiftSnapshot {
+  shiftId: string; shiftName: string; versionId: string; startTime: string; endTime: string; graceMinutes: number; earlyLeaveMinutes: number;
+  minWorkMinutes: number; halfDayMinutes: number; checkInOpensMinutes: number; checkOutClosesMinutes: number; workingDays: number[];
+}
+export type DayKind = 'WORKING' | 'WEEKLY_OFF' | 'HOLIDAY' | 'ON_LEAVE' | 'UNASSIGNED';
+export interface DayPlan { kind: DayKind; shift: ShiftSnapshot | null; label: string | null }
+export interface SchedulableEmployee { id: string; departmentId: string | null; workingDays: number[] }
+
+export const isOvernight = (s: Pick<ShiftSnapshot, 'startTime' | 'endTime'>) => s.endTime <= s.startTime;
+export function shiftWindow(date: string, s: ShiftSnapshot) {
+  const start = localInstant(date, s.startTime);
+  const end = localInstant(isOvernight(s) ? addDays(date, 1) : date, s.endTime);
+  return {
+    start, end,
+    opens: new Date(start.getTime() - s.checkInOpensMinutes * 60_000),
+    closes: new Date(end.getTime() + s.checkOutClosesMinutes * 60_000),
+  };
+}
+
+/**
+ * Loads everything needed to answer "what was this employee expected to do on this date?" for a date range.
+ * Priority: temporary before regular; employee before department before everyone; newest first.
+ */
+export async function loadSchedule(from: string, to: string, tx: Tx = db, regularOnly = false) {
+  const f = toDbDate(from), t = toDbDate(to);
+  const [assignments, holidays, leaves] = await Promise.all([
+    tx.shiftAssignment.findMany({
+      where: { cancelledAt: null, kind: regularOnly ? 'REGULAR' : undefined, effectiveFrom: { lte: t }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: f } }] },
+      include: { shift: { include: { versions: { orderBy: { effectiveFrom: 'desc' } } } } },
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+    }),
+    tx.holiday.findMany({ where: { startDate: { lte: t }, endDate: { gte: f } } }),
+    tx.leaveRequest.findMany({ where: { status: 'APPROVED', startDate: { lte: t }, endDate: { gte: f } }, include: { leaveType: true } }),
+  ]);
+  const rank = (a: (typeof assignments)[number]) => (a.kind === 'TEMPORARY' ? 0 : 3) + { EMPLOYEE: 0, DEPARTMENT: 1, ALL: 2 }[a.scope];
+  const sorted = assignments.map((a) => ({ ...a, from: fromDbDate(a.effectiveFrom), to: a.effectiveTo ? fromDbDate(a.effectiveTo) : '9999-12-31' })).sort((a, b) => rank(a) - rank(b));
+
+  return (e: SchedulableEmployee, date: string): DayPlan => {
+    let shift: ShiftSnapshot | null = null;
+    for (const a of sorted) {
+      if (a.from > date || a.to < date) continue;
+      if (a.scope === 'EMPLOYEE' ? a.employeeId !== e.id : a.scope === 'DEPARTMENT' && a.departmentId !== e.departmentId) continue;
+      const v = a.shift.versions.find((x) => fromDbDate(x.effectiveFrom) <= date);
+      if (!v) continue;
+      shift = {
+        shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, startTime: v.startTime, endTime: v.endTime, graceMinutes: v.graceMinutes,
+        earlyLeaveMinutes: v.earlyLeaveMinutes, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes,
+        checkInOpensMinutes: v.checkInOpensMinutes, checkOutClosesMinutes: v.checkOutClosesMinutes, workingDays: e.workingDays.length ? e.workingDays : v.workingDays,
+      };
+      break;
+    }
+    const d = toDbDate(date);
+    const holiday = holidays.find((h) => h.startDate <= d && h.endDate >= d && (!h.departmentId || h.departmentId === e.departmentId));
+    if (holiday) return { kind: 'HOLIDAY', shift, label: holiday.name };
+    if (shift && !shift.workingDays.includes(isoWeekday(date))) return { kind: 'WEEKLY_OFF', shift, label: 'Weekly off' };
+    const leave = leaves.find((l) => l.employeeId === e.id && l.startDate <= d && l.endDate >= d);
+    if (leave) return { kind: 'ON_LEAVE', shift, label: leave.leaveType.name };
+    return shift ? { kind: 'WORKING', shift, label: null } : { kind: 'UNASSIGNED', shift: null, label: 'No shift assigned' };
+  };
+}

@@ -1,0 +1,76 @@
+name: msms
+x-logging: &logging { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://msms_app:${DB_APP_PASSWORD:?run deploy/setup.sh first}@db:5432/msms
+  DATABASE_ADMIN_URL: postgresql://msms_owner:${DB_OWNER_PASSWORD:?run deploy/setup.sh first}@db:5432/msms
+  APP_ORIGIN: https://${SERVER_HOSTNAME:?}
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?}
+  BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?}
+  # Nginx runs on the host, so the container sees it as the gateway of the "edge" network below.
+  TRUSTED_PROXIES: 172.30.250.1
+  INITIAL_AUTHORIZED_NETWORKS: ${INITIAL_AUTHORIZED_NETWORKS:?}
+  SERVER_ADDRESS: ${SERVER_ADDRESS:-}
+  NTP_SERVER: ${NTP_SERVER:-}
+  BACKUP_DIR: /backups
+  # The server's own network table, read only: it shows which Wi-Fi (MAC) address each phone has.
+  ARP_TABLE: /host/arp
+  BACKUP_EXTERNAL_DIR: /external
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  db:
+    image: postgres:17-alpine3.23
+    restart: unless-stopped
+    environment: { POSTGRES_USER: msms_owner, POSTGRES_PASSWORD: "${DB_OWNER_PASSWORD:?}", POSTGRES_DB: msms, DB_APP_PASSWORD: "${DB_APP_PASSWORD:?}" }
+    volumes: [ "db-data:/var/lib/postgresql/data", "./deploy/db-init:/docker-entrypoint-initdb.d:ro" ]
+    networks: [ data ]
+    shm_size: 128m
+    stop_grace_period: 60s
+    security_opt: [ "no-new-privileges:true" ]
+    healthcheck: { test: [ "CMD-SHELL", "pg_isready -U msms_owner -d msms" ], interval: 10s, timeout: 5s, retries: 12 }
+    logging: *logging
+
+  migrate:
+    build: ./backend
+    image: msms-backend:1.0.0
+    command: [ "node", "node_modules/prisma/build/index.js", "migrate", "deploy" ]
+    environment: { <<: *backend-env }
+    networks: [ data ]
+    depends_on: { db: { condition: service_healthy } }
+    restart: "no"
+    logging: *logging
+
+  backend:
+    image: msms-backend:1.0.0
+    build: ./backend
+    restart: unless-stopped
+    environment: { <<: *backend-env }
+    depends_on: { migrate: { condition: service_completed_successfully }, db: { condition: service_healthy } }
+    # Reachable only from this server. The rest of the network must go through Nginx.
+    ports: [ "127.0.0.1:4000:4000" ]
+    networks: [ data, edge ]
+    volumes: [ "./backups:/backups", "${EXTERNAL_BACKUP_PATH:-./external}:/external", "/proc/1/net/arp:/host/arp:ro" ]
+    read_only: true
+    tmpfs: [ /tmp ]
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    stop_grace_period: 30s
+    logging: *logging
+
+  web:
+    image: msms-web:1.0.0
+    build: ./frontend
+    restart: unless-stopped
+    # Host networking is required on Linux: with a published port, Docker can replace the visitor's address.
+    network_mode: host
+    environment: { SERVER_HOSTNAME: "${SERVER_HOSTNAME:?}" }
+    volumes: [ "./certs/server.crt:/etc/nginx/certs/server.crt:ro", "./certs/server.key:/etc/nginx/certs/server.key:ro", "./certs/ca.crt:/etc/nginx/certs/ca.crt:ro" ]
+    depends_on: { backend: { condition: service_healthy } }
+    logging: *logging
+
+networks:
+  data: { internal: true }
+  edge:
+    ipam: { config: [ { subnet: 172.30.250.0/24, gateway: 172.30.250.1 } ] }
+volumes:
+  db-data:

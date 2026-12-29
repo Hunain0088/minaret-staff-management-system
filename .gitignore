@@ -1,0 +1,26 @@
+node_modules/
+dist/
+backend/src/generated/
+# Secrets and private data never belong in the repository.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.pfx
+certs/
+backups/
+external/
+incoming/
+*.msmsbak
+*.msmsbak.json
+*.dump
+*.sql.gz
+*.log
+# Programs are built, not stored.
+*.exe
+*.dll
+*.zip
+pgsql/
+.DS_Store

@@ -1,0 +1,164 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { db, isConflict, lock, type Tx } from '../db.js';
+import type { Employee, LeaveType } from '../generated/prisma/client.js';
+import { audit, notify, notifyAdmins } from '../lib/audit.js';
+import { reclassifyAbsences } from '../lib/attendance.js';
+import { addDays, dateRange, formatIsoDate, fromDbDate, localDate, now, toDbDate } from '../lib/clock.js';
+import { bad, conflict, forbidden, notFound } from '../lib/errors.js';
+import { loadSchedule } from '../lib/schedule.js';
+import { body, can, id, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, zReason } from '../middleware/http.js';
+
+export const leaves = Router();
+leaves.use(requireUser);
+
+/** Working days in the range; weekly offs and holidays are not charged against the balance. */
+async function countDays(e: Employee, from: string, to: string, tx: Tx = db) {
+  const plan = await loadSchedule(from, to, tx);
+  return dateRange(from, to).filter((d) => ['WORKING', 'ON_LEAVE', 'UNASSIGNED'].includes(plan(e, d).kind)).length;
+}
+/** What a department gets of a leave type: its own rule, or else the general one. */
+async function ruleFor(tx: Tx, type: LeaveType, departmentId: string | null) {
+  const r = departmentId ? await tx.leaveRule.findUnique({ where: { leaveTypeId_departmentId: { leaveTypeId: type.id, departmentId } } }) : null;
+  return { days: r?.days ?? type.defaultDays, allowed: type.active && (r?.allowed ?? true) };
+}
+async function balance(tx: Tx, e: { id: string; departmentId: string | null }, type: LeaveType, year: number) {
+  const key = { employeeId: e.id, leaveTypeId: type.id, year }, found = await tx.leaveBalance.findUnique({ where: { employeeId_leaveTypeId_year: key } });
+  return found ?? tx.leaveBalance.upsert({ where: { employeeId_leaveTypeId_year: key }, create: { ...key, allocated: (await ruleFor(tx, type, e.departmentId)).days }, update: {} });
+}
+async function balances(e: { id: string; departmentId: string | null }, year: number) {
+  const employeeId = e.id, [types, rows, pending, rules] = await Promise.all([
+    db.leaveType.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
+    db.leaveBalance.findMany({ where: { employeeId, year } }),
+    db.leaveRequest.groupBy({ by: ['leaveTypeId'], where: { employeeId, status: 'PENDING', startDate: { gte: toDbDate(`${year}-01-01`), lte: toDbDate(`${year}-12-31`) } }, _sum: { days: true } }),
+    db.leaveRule.findMany({ where: { departmentId: e.departmentId ?? undefined, ...(e.departmentId ? {} : { id: '00000000-0000-0000-0000-000000000000' }) } }),
+  ]);
+  // A type that this department does not have disappears, unless something was already used or is waiting.
+  return types.filter((t) => rules.find((r) => r.leaveTypeId === t.id)?.allowed !== false || rows.some((r) => r.leaveTypeId === t.id && r.used) || pending.some((p) => p.leaveTypeId === t.id)).map((t) => {
+    const b = rows.find((r) => r.leaveTypeId === t.id), rule = rules.find((r) => r.leaveTypeId === t.id), allocated = b?.allocated ?? rule?.days ?? t.defaultDays, used = b?.used ?? 0;
+    return { leaveTypeId: t.id, name: t.name, allowed: rule?.allowed ?? true, tracksBalance: t.tracksBalance, allocated, used, pending: pending.find((p) => p.leaveTypeId === t.id)?._sum.days ?? 0, remaining: t.tracksBalance ? allocated - used : null };
+  });
+}
+const view = (l: any) => ({
+  id: l.id, leaveType: l.leaveType.name, leaveTypeId: l.leaveTypeId, startDate: fromDbDate(l.startDate), endDate: fromDbDate(l.endDate), days: l.days, reason: l.reason, status: l.status, decisionReason: l.decisionReason, decidedAt: l.decidedAt, createdAt: l.createdAt,
+  ...(l.employee ? { employeeId: l.employeeId, employeeCode: l.employee.employeeCode, fullName: l.employee.fullName, departmentId: l.employee.departmentId, department: l.employee.department?.name ?? null } : {}),
+});
+const zYear = z.object({ year: z.coerce.number().int().min(2000).max(2100).default(() => Number(localDate().slice(0, 4))) });
+
+leaves.get('/types', route(() => db.leaveType.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true, active: true } })));
+const saveType = (rid: boolean) => route(async (req) => {
+  const b = body(req, z.object({ name: z.string().trim().min(2).max(60), tracksBalance: z.boolean(), defaultDays: z.number().int().min(0).max(365), active: z.boolean().default(true) }));
+  try {
+    const t = rid ? await db.leaveType.update({ where: { id: id(req) }, data: b }) : await db.leaveType.create({ data: b });
+    await audit(req, { action: rid ? 'LEAVE_TYPE_UPDATED' : 'LEAVE_TYPE_CREATED', entity: 'LeaveType', entityId: t.id, detail: b });
+    return { id: t.id };
+  } catch (e) { if (isConflict(e)) throw conflict(`"${b.name}" already exists.`); throw e; }
+});
+leaves.post('/types', can('leaves.allocate'), saveType(false));
+leaves.put('/types/:id', can('leaves.allocate'), saveType(true));
+
+/** Every department with its own days for each leave type. */
+leaves.get('/rules', can('leaves.allocate'), route(async (req) => {
+  const see = req.auth!.departments, [types, departments, rules] = await Promise.all([db.leaveType.findMany({ where: { active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true } }), db.department.findMany({ where: { active: true, id: see === 'ALL' ? undefined : { in: see } }, orderBy: { name: 'asc' }, select: { id: true, name: true } }), db.leaveRule.findMany()]);
+  return { types, departments, rules: rules.map(({ leaveTypeId, departmentId, days, allowed }) => ({ leaveTypeId, departmentId, days, allowed })) };
+}));
+leaves.put('/rules/:id', can('leaves.allocate'), route(async (req) => {
+  const departmentId = id(req), { rules } = body(req, z.object({ rules: z.array(z.object({ leaveTypeId: uuid, days: z.number().int().min(0).max(365).nullable(), allowed: z.boolean() })).max(100) }));
+  const dep = await db.department.findUnique({ where: { id: departmentId } }), see = req.auth!.departments;
+  if (!dep || (see !== 'ALL' && !see.includes(departmentId))) throw notFound('Department');
+  const year = Number(localDate().slice(0, 4)); let kept = 0;
+  await db.$transaction(async (tx) => {
+    for (const r of rules) {
+      const type = await tx.leaveType.findUnique({ where: { id: r.leaveTypeId } }); if (!type) throw notFound('Leave type');
+      const before = (await ruleFor(tx, type, departmentId)).days, after = r.days ?? type.defaultDays, key = { leaveTypeId: type.id, departmentId };
+      if (r.days === null && r.allowed) await tx.leaveRule.deleteMany({ where: key }); else await tx.leaveRule.upsert({ where: { leaveTypeId_departmentId: key }, create: { ...key, days: r.days, allowed: r.allowed }, update: { days: r.days, allowed: r.allowed } });
+      // This year's allocations follow, except those set by hand for one person and those where more is already used.
+      if (before !== after) { const mine = { leaveTypeId: type.id, year, allocated: before, employee: { departmentId } }; kept += await tx.leaveBalance.count({ where: { ...mine, used: { gt: after } } }); await tx.leaveBalance.updateMany({ where: { ...mine, used: { lte: after } }, data: { allocated: after } }); }
+    }
+    await audit(req, { action: 'LEAVE_RULES_CHANGED', entity: 'Department', entityId: departmentId, detail: { department: dep.name, rules } }, tx);
+  });
+  return { kept };
+}));
+
+leaves.get('/mine', route(async (req) => {
+  const { year } = query(req, zYear), employeeId = req.auth!.employee.id;
+  const rows = await db.leaveRequest.findMany({ where: { employeeId }, include: { leaveType: true }, orderBy: { startDate: 'desc' } });
+  return { year, balances: await balances(req.auth!.employee, year), requests: rows.map(view) };
+}));
+const zLeave = z.object({ leaveTypeId: uuid, startDate: zDate, endDate: zDate, reason: zReason }).superRefine((v, c) => {
+  const err = (path: string, message: string) => c.addIssue({ code: 'custom', path: [path], message });
+  if (v.endDate < v.startDate) err('endDate', 'End date must be on or after the start date');
+  if (v.startDate.slice(0, 4) !== v.endDate.slice(0, 4)) err('endDate', 'Submit separate requests for each calendar year');
+  if (v.startDate < addDays(localDate(), -30)) err('startDate', 'Leave cannot start more than 30 days ago');
+  if (v.startDate > addDays(localDate(), 366)) err('startDate', 'This date is too far ahead');
+});
+leaves.post('/preview', route(async (req) => { const b = body(req, z.object({ startDate: zDate, endDate: zDate }).refine((v) => v.endDate >= v.startDate && addDays(v.startDate, 366) >= v.endDate, { path: ['endDate'], message: 'Check the dates' })); return { days: await countDays(req.auth!.employee, b.startDate, b.endDate) }; }));
+leaves.post('/', route(async (req) => {
+  const b = body(req, zLeave), { employee, user } = req.auth!;
+  const type = await db.leaveType.findUnique({ where: { id: b.leaveTypeId } });
+  if (!type?.active) throw bad('Choose a leave type.');
+  if (!(await ruleFor(db, type, employee.departmentId)).allowed) throw bad(`${type.name} is not available for your department.`);
+  const row = await db.$transaction(async (tx) => {
+    await lock(tx, `leave:${employee.id}`);
+    const days = await countDays(employee, b.startDate, b.endDate, tx);
+    if (!days) throw bad('These dates contain no working days.');
+    if (type.tracksBalance) {
+      const bal = await balance(tx, employee, type, Number(b.startDate.slice(0, 4)));
+      if (bal.allocated - bal.used < days) throw bad(`Only ${bal.allocated - bal.used} days of ${type.name} remain; this request needs ${days}.`);
+    }
+    return tx.leaveRequest.create({ data: { ...b, startDate: toDbDate(b.startDate), endDate: toDbDate(b.endDate), employeeId: employee.id, days, createdAt: now() }, include: { leaveType: true } });
+  }).catch((e) => { if (isConflict(e)) throw conflict('You already have a leave request covering some of these dates.'); throw e; });
+  await notifyAdmins('leaves.review', { type: 'LEAVE_REQUEST', title: 'Leave request', body: `${employee.fullName} asked for ${row.days} day(s) of ${type.name} from ${formatIsoDate(b.startDate)}.`, link: '/admin/leaves' }, employee.departmentId, user.id);
+  return view(row);
+}));
+leaves.post('/:id/cancel', route(async (req) => {
+  await db.$transaction(async (tx) => {
+    await lock(tx, `leave:${req.auth!.employee.id}`);
+    const l = await tx.leaveRequest.findFirst({ where: { id: id(req), employeeId: req.auth!.employee.id }, include: { leaveType: true } });
+    if (!l) throw notFound('Leave request');
+    const future = l.status === 'APPROVED' && fromDbDate(l.startDate) > localDate();
+    if (l.status !== 'PENDING' && !future) throw conflict('This request can no longer be cancelled.');
+    await tx.leaveRequest.update({ where: { id: l.id }, data: { status: 'CANCELLED' } });
+    if (future && l.leaveType.tracksBalance) await tx.leaveBalance.updateMany({ where: { employeeId: l.employeeId, leaveTypeId: l.leaveTypeId, year: l.startDate.getUTCFullYear() }, data: { used: { decrement: l.days } } });
+    await audit(req, { action: 'LEAVE_CANCELLED', entity: 'LeaveRequest', entityId: l.id, detail: { previousStatus: l.status } }, tx);
+  });
+}));
+
+leaves.get('/', can('leaves.view', 'leaves.review'), route(async (req) => {
+  const q = query(req, z.object({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']).optional() }));
+  return (await db.leaveRequest.findMany({ where: { status: q.status, employee: inScope(req.auth!) }, include: { leaveType: true, employee: { include: { department: true } } }, orderBy: { createdAt: 'desc' }, take: 1000 })).map(view);
+}));
+leaves.post('/:id/decision', can('leaves.review'), route(async (req) => {
+  const b = body(req, z.object({ approve: z.boolean(), reason: z.string().trim().max(1000).optional() }).refine((v) => v.approve || (v.reason ?? '').length >= 5, { path: ['reason'], message: 'Give a reason for rejecting' }));
+  const l = await db.leaveRequest.findFirst({ where: { id: id(req), employee: inScope(req.auth!) }, include: { employee: true, leaveType: true } });
+  if (!l) throw notFound('Leave request');
+  if (l.employeeId === req.auth!.employee.id) throw forbidden('You cannot decide your own request. Another administrator must do it.', 'SELF_APPROVAL');
+  const from = fromDbDate(l.startDate), to = fromDbDate(l.endDate);
+  await db.$transaction(async (tx) => {
+    await lock(tx, `leave:${l.employeeId}`);
+    const days = b.approve ? await countDays(l.employee, from, to, tx) : l.days;
+    const { count } = await tx.leaveRequest.updateMany({ where: { id: l.id, status: 'PENDING' }, data: { status: b.approve ? 'APPROVED' : 'REJECTED', days, decidedById: req.auth!.user.id, decidedAt: now(), decisionReason: b.reason } });
+    if (!count) throw conflict('This request was already decided.');
+    if (b.approve) {
+      if (l.leaveType.tracksBalance) {
+        const bal = await balance(tx, l.employee, l.leaveType, Number(from.slice(0, 4)));
+        if (bal.allocated - bal.used < days) throw conflict(`Only ${bal.allocated - bal.used} days of ${l.leaveType.name} remain; this request needs ${days}.`);
+        await tx.leaveBalance.update({ where: { id: bal.id }, data: { used: { increment: days } } });
+      }
+      await reclassifyAbsences(tx, { employeeId: l.employeeId, date: { gte: l.startDate, lte: l.endDate } }, 'ON_LEAVE', l.leaveType.name, 'LEAVE_APPLIED', req.auth!.user.id, `Leave approved: ${l.leaveType.name}`);
+    }
+    await audit(req, { action: b.approve ? 'LEAVE_APPROVED' : 'LEAVE_REJECTED', entity: 'LeaveRequest', entityId: l.id, reason: b.reason, detail: { employee: l.employee.employeeCode, type: l.leaveType.name, from, to, days } }, tx);
+    await notify(l.employee.userId, { type: 'LEAVE_DECISION', title: `Leave ${b.approve ? 'approved' : 'rejected'}`, body: `${l.leaveType.name}, ${formatIsoDate(from)} to ${formatIsoDate(to)}${b.reason ? `: ${b.reason}` : ''}`, link: '/me/leave' }, tx);
+  });
+}));
+leaves.get('/balances/:id', can('leaves.view', 'leaves.allocate'), route(async (req) => { const e = await scopedEmployee(req, id(req)); return balances(e, query(req, zYear).year); }));
+leaves.put('/balances/:id', can('leaves.allocate'), route(async (req) => {
+  const b = body(req, z.object({ leaveTypeId: uuid, year: z.number().int().min(2000).max(2100), allocated: z.number().int().min(0).max(365), reason: zReason })), e = await scopedEmployee(req, id(req));
+  if (e.id === req.auth!.employee.id) throw forbidden('You cannot change your own allocation.', 'SELF_APPROVAL');
+  const type = await db.leaveType.findUnique({ where: { id: b.leaveTypeId } });
+  if (!type) throw notFound('Leave type');
+  const old = await balance(db, e, type, b.year);
+  if (b.allocated < old.used) throw bad(`${old.used} days are already used.`);
+  await db.leaveBalance.update({ where: { id: old.id }, data: { allocated: b.allocated } });
+  await audit(req, { action: 'LEAVE_ALLOCATION_CHANGED', entity: 'LeaveBalance', entityId: old.id, reason: b.reason, detail: { employee: e.employeeCode, type: type.name, year: b.year, previous: old.allocated, current: b.allocated } });
+}));

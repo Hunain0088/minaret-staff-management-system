@@ -1,0 +1,144 @@
+import { CalendarOff, Check, ChevronLeft, ChevronRight, Clock, LogIn } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { addDays, api, fmtClock, fmtDate, fmtDateTime, fmtDelay, fmtMinutes, fmtTime, label, longDate, monthEnd, monthName, today, useLoad, useServerClock, weekday, DAY_NAMES } from '../lib';
+import { useSession } from '../session';
+import { Area, arrival, Avatar, Badge, Button, DayStatus, Empty, ExcelButton, Facts, Form, Load, Metric, Modal, MonthGrid, Note, Page, Panel, Row, Select, Table, Text, useConfirm, useToast } from '../ui';
+import { prove } from '../devicekey';
+import { NewPassword } from './auth';
+
+export function MarkAttendance({ onDone }: { onDone?: () => void }) {
+  const t = useLoad('/attendance/today', { every: 30_000 }), now = useServerClock(), toast = useToast(), [busy, setBusy] = useState('');
+  const mark = async (action: 'CHECK_IN' | 'CHECK_OUT') => {
+    setBusy(action);
+    // One key per attempt: if the answer gets lost on weak Wi-Fi, the retry cannot create a second record.
+    const key = crypto.randomUUID();
+    try {
+      const assertion = await prove(await api.post('/attendance/options', { action }));
+      const send = () => api.post('/attendance/mark', { action, key, assertion });
+      const r = await send().catch((e) => { if (e.code === 'OFFLINE') return new Promise((ok) => setTimeout(ok, 1500)).then(send); throw e; });
+      toast.ok(`${action === 'CHECK_IN' ? 'Checked in' : 'Checked out'} at ${fmtTime(action === 'CHECK_IN' ? r.checkInAt : r.checkOutAt)}.`); onDone?.();
+    } catch (e) { toast.fail(e); } finally { setBusy(''); await t.reload(); }
+  };
+  return <Load from={t}>{(d: any) => {
+    const r = d.record, inn = r?.checkInAt, out = r?.checkOutAt, next = inn && !out ? 'CHECK_OUT' : 'CHECK_IN', reason = next === 'CHECK_IN' ? d.checkInReason : d.checkOutReason, allowed = next === 'CHECK_IN' ? d.canCheckIn : d.canCheckOut, done = inn && out;
+    const live = inn && !out && !r.finalized ? Math.max(0, Math.floor((+now - Date.parse(inn)) / 6e4)) : r?.workedMinutes;
+    return <section className="navy frame p-[15px] sm:p-[19px]" aria-label="Today's attendance">
+      <div className="relative z-10"><div className="flex items-center justify-between gap-3"><p className="text-[13px] text-[#d5defb]">Today’s attendance</p>{r ? <DayStatus r={{ ...r, shift: d.shift }} date={d.date} /> : <Badge value={d.day === 'WORKING' ? 'NOT_YET' : d.day}>{d.day === 'WORKING' ? 'Not checked in' : d.dayLabel ?? undefined}</Badge>}</div>
+        <p className="figure mb-1.5 mt-4 whitespace-nowrap text-[40px] sm:text-[46px]">{fmtTime(now, true)}</p><p className="text-[13px] text-[#d5defb]">School server time · Asia/Karachi</p>
+        <div className="mt-4 flex flex-wrap gap-2">{d.networkAuthorized ? <Badge tone="grace">School network · confirmed</Badge> : <Badge tone="off">Not on the school network</Badge>}<Badge tone="ok"><span className="inline-block max-w-[220px] truncate align-bottom">{d.deviceLabel ?? 'Device'} · registered</span></Badge></div>
+        {d.shift && d.day === 'WORKING' && d.networkAuthorized && <ArrivalNote d={d} now={now} />}
+        <div className="mt-[22px] flex gap-3"><Button variant={next === 'CHECK_IN' && !done ? 'gold' : 'plain'} className="min-h-[48px] flex-1" disabled={!d.canCheckIn || !!busy} busy={busy === 'CHECK_IN'} onClick={() => mark('CHECK_IN')}>{inn ? '✓ Checked in' : 'Check in'}</Button>
+          <Button variant={next === 'CHECK_OUT' && !done ? 'gold' : 'plain'} className="min-h-[48px] flex-1" disabled={!d.canCheckOut || !!busy} busy={busy === 'CHECK_OUT'} onClick={() => mark('CHECK_OUT')}>{out ? '✓ Checked out' : 'Check out'}</Button></div>
+        <p className="mt-2.5 text-[13px] text-[#d5defb]">{done ? 'Your attendance for today is complete.' : allowed ? 'One press is enough. The server saves its own time.' : reason}</p>
+        <dl className="mt-[18px] flex flex-wrap gap-x-7 gap-y-2">{[['Check in', fmtTime(inn) || '—'], ['Check out', fmtTime(out) || '—'], ['Working time', live ? fmtMinutes(live) : '—']].map(([k, v]) => <div key={k}><dt className="text-[13px] text-[#d5defb]">{k}</dt><dd className="mt-1 font-semibold">{v}</dd></div>)}</dl></div></section>;
+  }}</Load>;
+}
+
+/** Before check-in: what checking in now counts as. After check-in: how the arrival was counted, with the exact delay. */
+function ArrivalNote({ d, now }: { d: any; now: Date }) {
+  const start = Date.parse(`${d.date}T${d.shift.startTime}:00+05:00`), g = d.shift.graceMinutes, hm = (m: number) => fmtTime(new Date(start + m * 6e4)), r = d.record, mins = Math.max(0, Math.floor((Date.parse(r?.checkInAt ?? now.toISOString()) - start) / 6e4)), k = r?.checkInAt ? arrival({ ...r, shift: d.shift }, d.date) ?? 'ON_TIME' : mins < 1 ? 'ON_TIME' : mins <= g ? 'GRACE' : 'LATE';
+  const say = r?.checkInAt ? (k === 'ON_TIME' ? `You arrived on time, at ${fmtTime(r.checkInAt)}.` : k === 'GRACE' ? `You arrived ${mins} min after reporting time, within the grace period.` : `You arrived ${fmtDelay(mins)} late.`) : k === 'ON_TIME' ? `Reporting time is ${hm(0)}.` : k === 'GRACE' ? `The grace period ends at ${hm(g)}.` : `Checking in now counts as ${fmtDelay(mins)} late.`;
+  return <p className="mt-4 flex items-center gap-2.5 font-semibold" role="status"><span className="gem !size-2.5" style={{ background: `var(--c-${{ ON_TIME: 'ontime', GRACE: 'grace', LATE: 'late' }[k]})` }} />{say}</p>;
+}
+/** The three times that decide how an arrival is counted, from the person's own shift. */
+function Schedule() {
+  const t = useLoad('/attendance/today', { every: 30_000 });
+  return <Panel title="Today’s schedule" action={t.data?.shift && <Badge tone="off">{t.data.shift.name}</Badge>}><Load from={t}>{(d: any) => { if (!d.shift || d.day !== 'WORKING') return <p className="text-muted">{d.shift ? d.dayLabel ?? 'No work is scheduled today.' : 'No shift is assigned to you. Ask administration.'}</p>; const g = d.shift.graceMinutes, end = fmtTime(new Date(Date.parse(`${d.date}T${d.shift.startTime}:00+05:00`) + g * 6e4));
+    return <div className="-mt-3"><Row title="Reporting time" note="Official arrival"><b>{fmtClock(d.shift.startTime)}</b></Row><Row title="Grace period ends" note={`${g}-minute allowance`}><b>{end}</b></Row><Row title="Late arrival" note="After grace period"><Badge value="LATE" /></Row><Row title="Day ends" note="Official check-out"><b>{fmtClock(d.shift.endTime)}</b></Row></div>; }}</Load></Panel>;
+}
+const more = 'text-[13px] font-[650] text-brand-ink hover:underline';
+export function EmployeeHome() {
+  const { session } = useSession(), u = session!.user, me = useLoad('/employees/me'), ym = today().slice(0, 7), att = useLoad(`/attendance/mine?from=${ym}-01&to=${monthEnd(ym)}`), leave = useLoad('/leaves/mine'), ann = useLoad<any[]>('/announcements'), [k, again] = useState(0), [open, setOpen] = useState<string | null>(null);
+  const recs: any[] = att.data?.records ?? [], here = recs.filter((r) => r.checkInAt), left = leave.data?.balances.filter((b: any) => b.tracksBalance).reduce((s: number, b: any) => s + (b.remaining ?? 0), 0);
+  return <Page title={`Assalamu Alaikum, ${u.fullName.split(' ')[0]}!`} intro={[longDate(today()), me.data?.department].filter(Boolean).join(' · ')}>
+    <div className="grid gap-[18px]"><div className="grid items-stretch gap-[18px] lg:grid-cols-[1.5fr_1fr]"><MarkAttendance onDone={() => { again(k + 1); void att.reload(); }} /><Schedule key={k} /></div>
+      <div className="metrics"><Metric title="Present" value={here.length - here.filter((r) => arrival(r) === 'LATE').length} note="This month" icon={Check} tone="green" to="/me/attendance" /><Metric title="Grace arrivals" value={here.filter((r) => arrival(r) === 'GRACE').length} note="This month" icon={Clock} tone="blue" to="/me/attendance" /><Metric title="Late" value={here.filter((r) => arrival(r) === 'LATE').length} note="This month" icon={Clock} tone="gold" to="/me/attendance" /><Metric title="Leave balance" value={left ?? '—'} note="Available days" icon={CalendarOff} to="/me/leave" /></div>
+      <div className="grid items-start gap-[18px] lg:grid-cols-[1.5fr_1fr]"><Panel title="Attendance calendar" action={<span className="text-xs text-muted">{monthName(ym)}</span>}><Load from={att}>{(x: any) => <Month ym={ym} x={x} onOpen={setOpen} />}</Load></Panel>
+        <Panel title="Announcements" action={<Link to="/announcements" className={more}>View all</Link>}>{ann.data?.length ? <div className="-mt-3">{ann.data.slice(0, 3).map((a) => <Row key={a.id} title={a.title} note={<><span className="line-clamp-3">{a.body}</span><span className="mt-1 block">{fmtDate(a.createdAt)}</span></>} />)}</div> : <p className="text-muted">No current announcements.</p>}</Panel></div></div>{open && <RecordModal id={open} onClose={() => setOpen(null)} />}</Page>;
+}
+/** A month of attendance. Each day carries its colour, and its status in words for screen readers and on hover. */
+function Month({ ym, x, onOpen }: { ym: string; x: any; onOpen: (id: string) => void }) {
+  const by = new Map<string, any>(x.records.map((r: any) => [r.date, r])), days = new Map<string, any>(x.days.map((d: any) => [d.date, d])), used = new Set<string>();
+  const cells = <MonthGrid ym={ym} cell={(iso, n) => { const r = by.get(iso), d = days.get(iso), k = (r?.status === 'PRESENT' ? arrival(r) : r?.status) ?? (d && !['WORKING', 'UNASSIGNED'].includes(d.kind) ? d.kind : ''); if (k) used.add(k); const words = k ? label(k) : d?.label ?? 'No record';
+    return <button disabled={!r} onClick={() => onOpen(r.id)} title={words} aria-label={`${weekday(iso)} ${fmtDate(iso)}: ${words}`} className={`grid min-h-[38px] w-full place-items-center rounded-lg text-xs ${CELL[k] ?? 'text-muted'} ${iso === today() ? 'outline-2 -outline-offset-2 outline-accent' : ''} ${r ? 'hover:brightness-95' : ''}`}>{n}</button>; }} />;
+  const show = ['ON_TIME', 'GRACE', 'LATE', 'ABSENT', 'ON_LEAVE'] as const;
+  return <>{cells}<div className="mt-3.5 flex flex-wrap gap-2">{show.map((s) => <Badge key={s} value={s} />)}<Badge tone="off">Off / Holiday</Badge></div></>;
+}
+
+const CELL: Record<string, string> = { ON_TIME: 'bg-ok-bg text-ok', GRACE: 'bg-grace-bg text-grace', LATE: 'bg-warn-bg text-warn', HALF_DAY: 'text-warn ring-1 ring-inset ring-current', EARLY_DEPARTURE: 'text-warn ring-1 ring-inset ring-current', MISSING_CHECKOUT: 'text-warn ring-1 ring-inset ring-current', ABSENT: 'bg-bad-bg text-bad', ON_LEAVE: 'bg-leave-bg text-leave', HOLIDAY: 'bg-off-bg text-off', WEEKLY_OFF: 'bg-off-bg text-off' };
+export function RecordModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const r = useLoad(`/attendance/records/${id}`);
+  return <Modal title="Attendance record" onClose={onClose} size="max-w-2xl"><Load from={r}>{(d: any) => <div className="space-y-5"><div className="flex flex-wrap items-center gap-3"><p className="text-lg font-semibold">{d.fullName}, {weekday(d.date)} {fmtDate(d.date)}</p><DayStatus r={d} />{d.corrected && <Badge tone="info">Corrected</Badge>}</div>
+    <Facts items={[['Shift', d.shift && `${d.shift.name}, ${fmtClock(d.shift.startTime)} to ${fmtClock(d.shift.endTime)}`], ['Working time', fmtMinutes(d.workedMinutes)], ['Check in', d.checkInAt && `${fmtTime(d.checkInAt)} (${d.checkInDevice ?? 'by correction'}${d.checkInIp ? `, ${d.checkInIp}` : ''})`], ['Check out', d.checkOutAt && `${fmtTime(d.checkOutAt)} (${d.checkOutDevice ?? 'by correction'}${d.checkOutIp ? `, ${d.checkOutIp}` : ''})`], ['Late by', d.lateMinutes ? fmtDelay(d.lateMinutes) : 'Not late'], ['Left early by', d.earlyMinutes ? fmtDelay(d.earlyMinutes) : 'Not early']]} />
+    <div><h2 className="mb-2">History</h2><ol className="space-y-3 border-l-2 pl-4">{d.events.map((e: any) => <li key={e.id}><p className="font-medium">{label(e.type)} <span className="font-normal text-muted">{fmtDateTime(e.occurredAt)} by {e.actor}</span></p>{e.previous && <p className="text-sm">Status {label(e.previous.status)} became {label(e.current.status)}{e.type === 'CORRECTION' && `; in ${fmtTime(e.previous.checkInAt) || 'none'} to ${fmtTime(e.current.checkInAt) || 'none'}, out ${fmtTime(e.previous.checkOutAt) || 'none'} to ${fmtTime(e.current.checkOutAt) || 'none'}`}</p>}{e.reason && <p className="text-sm text-muted">Reason: {e.reason}</p>}</li>)}</ol></div></div>}</Load></Modal>;
+}
+const MonthPicker = ({ ym, set }: { ym: string; set: (v: string) => void }) => { const move = (n: number) => { const [y, mo] = ym.split('-').map(Number); set(new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7)); }; return <div className="flex items-center gap-1"><Button small aria-label="Previous month" onClick={() => move(-1)}><ChevronLeft className="size-4" /></Button><span className="min-w-36 text-center font-semibold">{monthName(ym)}</span><Button small aria-label="Next month" disabled={ym >= today().slice(0, 7)} onClick={() => move(1)}><ChevronRight className="size-4" /></Button></div>; };
+const day = (r: any) => <span className="whitespace-nowrap">{fmtDate(r.date)} <span className="text-muted">{weekday(r.date, 'short')}</span></span>;
+export function MyAttendance() {
+  const [ym, setYm] = useState(() => today().slice(0, 7)), d = useLoad(`/attendance/mine?from=${ym}-01&to=${monthEnd(ym)}`), [open, setOpen] = useState<string | null>(null);
+  return <Page title="My attendance" intro="Your personal attendance history." actions={<><MonthPicker ym={ym} set={setYm} /><ExcelButton path={`/attendance/mine/export?from=${ym}-01&to=${monthEnd(ym)}`} /></>}><Load from={d}>{(x: any) => { const c = x.summary.counts;
+    return <div className="grid items-start gap-[18px] lg:grid-cols-[1.5fr_1fr]"><div className="grid gap-[18px]"><Panel title={monthName(ym)}><Month ym={ym} x={x} onOpen={setOpen} /></Panel>
+      <Panel title="Totals for the month"><dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">{([['Present', c.PRESENT], ['Late', c.LATE], ['Absent', c.ABSENT], ['On leave', c.ON_LEAVE], ['Half days', c.HALF_DAY], ['Left early', c.EARLY_DEPARTURE], ['No check-out', c.MISSING_CHECKOUT], ['Holidays', c.HOLIDAY]] as [string, number][]).map(([k, v]) => <div key={k}><dt className="text-[13px] text-muted">{k}</dt><dd className="figure mt-1.5 text-2xl">{v}</dd></div>)}</dl></Panel></div>
+      <Panel title="Recent logs" flush><Table rows={[...x.records].sort((a, b) => b.date.localeCompare(a.date))} onRow={(r: any) => setOpen(r.id)} size={12} empty={<Empty title="No attendance in this month" />} cols={[{ key: 'date', label: 'Date', cell: day }, { key: 'checkInAt', label: 'Check-in', cell: (r) => fmtTime(r.checkInAt) || '—' }, { key: 'status', label: 'Status', cell: (r) => <DayStatus r={r} /> }]} /></Panel></div>; }}</Load>{open && <RecordModal id={open} onClose={() => setOpen(null)} />}</Page>;
+}
+export function WorkingHours() {
+  const [ym, setYm] = useState(() => today().slice(0, 7)), d = useLoad(`/attendance/mine?from=${ym}-01&to=${monthEnd(ym)}`), [open, setOpen] = useState<string | null>(null);
+  return <Page title="Working hours" intro="The time between your check-in and check-out, day by day." actions={<><MonthPicker ym={ym} set={setYm} /><ExcelButton path={`/attendance/mine/export?from=${ym}-01&to=${monthEnd(ym)}`} /></>}><Load from={d}>{(x: any) => { const w = x.records.filter((r: any) => r.workedMinutes), n = w.length, late = x.records.reduce((s: number, r: any) => s + (r.lateMinutes ?? 0), 0), now = x.records.find((r: any) => r.date === today()), top = Math.max(1, ...w.map((r: any) => r.workedMinutes));
+    return <div className="grid gap-[18px]"><div className="metrics"><Metric title="Total worked" value={fmtMinutes(x.summary.workedMinutes)} note={monthName(ym)} icon={Clock} /><Metric title="Average day" value={n ? fmtMinutes(Math.round(x.summary.workedMinutes / n)) : '—'} note={`Over ${n} ${n === 1 ? 'day' : 'days'}`} icon={Check} tone="green" /><Metric title="Total late" value={late ? fmtDelay(late) : 'None'} note={`${x.summary.lateDays} late ${x.summary.lateDays === 1 ? 'arrival' : 'arrivals'}`} icon={Clock} tone="gold" /><Metric title="Today" value={now?.checkInAt ? fmtTime(now.checkInAt) : '—'} note={now?.checkOutAt ? `Checked out ${fmtTime(now.checkOutAt)}` : now?.checkInAt ? 'Checked in' : 'Not checked in'} icon={LogIn} /></div>
+      <Panel title="Working hours by day" flush><Table rows={[...x.records].sort((a, b) => b.date.localeCompare(a.date))} onRow={(r: any) => setOpen(r.id)} size={31} empty={<Empty title="No attendance in this month" />} cols={[{ key: 'date', label: 'Date', cell: day }, { key: 'checkInAt', label: 'Check-in', cell: (r) => fmtTime(r.checkInAt) }, { key: 'checkOutAt', label: 'Check-out', cell: (r) => fmtTime(r.checkOutAt) }, { key: 'workedMinutes', label: 'Worked', cell: (r) => (r.workedMinutes ? <span className="flex items-center gap-3"><span className="w-16 whitespace-nowrap font-semibold">{fmtMinutes(r.workedMinutes)}</span><span className="hidden h-2 w-28 overflow-hidden rounded-xl bg-sunken md:block"><span className="block h-full rounded-xl bg-[var(--c-bar)]" style={{ width: `${(r.workedMinutes / top) * 100}%` }} /></span></span> : '') }, { key: 'lateMinutes', label: 'Late by', cell: (r) => (r.lateMinutes ? fmtDelay(r.lateMinutes) : '') }, { key: 'status', label: 'Status', cell: (r) => <DayStatus r={r} /> }]} /></Panel></div>; }}</Load>{open && <RecordModal id={open} onClose={() => setOpen(null)} />}</Page>;
+}
+
+export const CORRECTION_TYPES: [string, string][] = [['MISSING_CHECK_IN', 'Missing check-in'], ['MISSING_CHECK_OUT', 'Missing check-out'], ['INCORRECT_STATUS', 'Incorrect status'], ['EXCEPTIONAL', 'Exceptional circumstances']];
+export function CorrectionForm({ onDone, onCancel, employeeId, date }: { onDone: () => void; onCancel: () => void; employeeId?: string; date?: string }) {
+  const toast = useToast(), [f, set] = useState({ date: date ?? today(), type: 'MISSING_CHECK_OUT', checkIn: '', checkOut: '', status: '', reason: '' }), u = (k: string) => (v: string) => set((p) => ({ ...p, [k]: v }));
+  const showIn = ['MISSING_CHECK_IN', 'EXCEPTIONAL'].includes(f.type), showOut = ['MISSING_CHECK_IN', 'MISSING_CHECK_OUT', 'EXCEPTIONAL'].includes(f.type), showStatus = ['INCORRECT_STATUS', 'EXCEPTIONAL'].includes(f.type);
+  return <Form submit={employeeId ? 'Correct attendance' : 'Send request'} onCancel={onCancel} onSubmit={async () => { await api.post(employeeId ? '/attendance/corrections/direct' : '/attendance/corrections', { employeeId, date: f.date, type: f.type, reason: f.reason, checkIn: (showIn && f.checkIn) || null, checkOut: (showOut && f.checkOut) || null, status: (showStatus && f.status) || null }); toast.ok(employeeId ? 'Attendance corrected.' : 'Correction request sent.'); onDone(); }}>
+    <div className="grid gap-4 sm:grid-cols-2"><Text label="Date" name="date" type="date" max={today()} value={f.date} onChange={u('date')} /><Select label="What needs correcting?" name="type" value={f.type} onChange={u('type')} options={CORRECTION_TYPES} />{showIn && <Text label="Check-in time" name="checkIn" type="time" value={f.checkIn} onChange={u('checkIn')} />}{showOut && <Text label={f.type === 'MISSING_CHECK_IN' ? 'Check-out time (if also missing)' : 'Check-out time'} name="checkOut" type="time" value={f.checkOut} onChange={u('checkOut')} />}{showStatus && <Select label="Correct status" name="status" value={f.status} onChange={u('status')} blank={f.type === 'EXCEPTIONAL' ? 'Work out from times' : 'Choose'} options={['PRESENT', 'LATE', 'HALF_DAY', 'EARLY_DEPARTURE', 'ABSENT', 'HOLIDAY', 'WEEKLY_OFF'].map((s) => [s, label(s)])} />}</div>
+    <Area label="Reason" name="reason" value={f.reason} onChange={u('reason')} /></Form>;
+}
+export const asked = (c: any) => [c.requestedCheckIn && `In ${fmtTime(c.requestedCheckIn)}`, c.requestedCheckOut && `Out ${fmtTime(c.requestedCheckOut)}`, c.requestedStatus && label(c.requestedStatus)].filter(Boolean).join(', ');
+export function MyCorrections() {
+  const l = useLoad<any[]>('/attendance/corrections/mine'), [open, setOpen] = useState(false), confirm = useConfirm();
+  return <Page title="Attendance corrections" intro="Ask for a correction when a check-in, check-out or status is wrong. The original record is always kept." actions={<Button variant="primary" onClick={() => setOpen(true)}>Request a correction</Button>}>
+    <div className="panel"><Load from={l}>{(rows) => <Table rows={rows} empty={<Empty title="No correction requests" />} cols={[{ key: 'date', label: 'Date', cell: (r) => fmtDate(r.date) }, { key: 'type', label: 'Type', cell: (r) => CORRECTION_TYPES.find(([k]) => k === r.type)![1] }, { key: 'asked', label: 'Requested', cell: asked }, { key: 'reason', label: 'Reason', cell: (r) => <span className="line-clamp-2 min-w-40">{r.reason}</span> }, { key: 'status', label: 'Decision', cell: (r) => <><Badge value={r.status} />{r.decisionReason && <p className="mt-1 text-sm text-muted">{r.decisionReason}</p>}</> }, { key: 'x', label: '', right: true, cell: (r) => r.status === 'PENDING' && <Button small onClick={() => confirm({ title: 'Cancel this request?', body: `Your request for ${fmtDate(r.date)} will be withdrawn.`, action: 'Cancel request', run: async () => { await api.post(`/attendance/corrections/${r.id}/cancel`); await l.reload(); } })}>Withdraw</Button> }]} />}</Load></div>
+    {open && <Modal title="Request a correction" onClose={() => setOpen(false)}><CorrectionForm onCancel={() => setOpen(false)} onDone={() => { setOpen(false); void l.reload(); }} /></Modal>}</Page>;
+}
+
+function LeaveForm({ balances, onDone }: { balances: any[]; onDone: () => void }) {
+  const toast = useToast(), [f, set] = useState({ leaveTypeId: '', startDate: today(), endDate: today(), reason: '' }), [days, setDays] = useState<number | null>(null), u = (k: string) => (v: string) => set((p) => ({ ...p, [k]: v }));
+  useEffect(() => { let on = true; setDays(null); if (f.startDate && f.endDate >= f.startDate) api.post('/leaves/preview', { startDate: f.startDate, endDate: f.endDate }).then((r) => on && setDays(r.days), () => {}); return () => { on = false; }; }, [f.startDate, f.endDate]);
+  return <Form submit="Submit request" onSubmit={async () => { await api.post('/leaves', f); toast.ok('Leave request sent.'); onDone(); }}>
+    <Select label="Leave type" name="leaveTypeId" value={f.leaveTypeId} onChange={u('leaveTypeId')} blank="Choose" options={balances.map((b) => [b.leaveTypeId, b.tracksBalance ? `${b.name} (${b.remaining} days left)` : b.name])} />
+    <div className="grid gap-4 sm:grid-cols-2"><Text label="From" name="startDate" type="date" value={f.startDate} onChange={(v) => set((p) => ({ ...p, startDate: v, endDate: p.endDate < v ? v : p.endDate }))} /><Text label="To" name="endDate" type="date" min={f.startDate} value={f.endDate} onChange={u('endDate')} /></div>
+    <p className="text-muted">{days === null ? 'Choose dates to see the number of days.' : `${days} working ${days === 1 ? 'day' : 'days'}. Weekly offs and holidays are not counted.`}</p><Area label="Reason" name="reason" value={f.reason} onChange={u('reason')} /></Form>;
+}
+export function ApplyLeave() {
+  const l = useLoad('/leaves/mine'), nav = useNavigate();
+  return <Page title="Apply leave" intro="Submit a leave request to school administration."><Load from={l}>{(d: any) => <div className="grid items-start gap-[18px] lg:grid-cols-[minmax(0,620px)_minmax(0,1fr)]"><Panel><LeaveForm balances={d.balances} onDone={() => nav('/me/leave')} /></Panel><Panel title={`Your balance for ${d.year}`}><div className="-mt-3">{d.balances.filter((b: any) => b.tracksBalance).map((b: any) => <Row key={b.leaveTypeId} title={b.name} note={`${b.used} used of ${b.allocated}${b.pending ? `, ${b.pending} pending` : ''}`}><b>{b.remaining} {b.remaining === 1 ? 'day' : 'days'}</b></Row>)}</div></Panel></div>}</Load></Page>;
+}
+export function MyLeave() {
+  const l = useLoad('/leaves/mine'), confirm = useConfirm();
+  return <Page title="Leave history" intro="Your submitted leave requests." actions={<Link to="/me/leave/apply" className="btn btn-primary">+ Apply leave</Link>}><Load from={l}>{(d: any) => <div className="grid gap-[18px]">
+    <Panel title={`Balance for ${d.year}`} flush><Table rows={d.balances} rowKey="leaveTypeId" cols={[{ key: 'name', label: 'Leave type' }, { key: 'remaining', label: 'Remaining', right: true, cell: (b) => <strong>{b.remaining ?? ''}</strong> }, { key: 'allocated', label: 'Allocated', right: true, cell: (b) => (b.tracksBalance ? b.allocated : 'No limit') }, { key: 'used', label: 'Used', right: true }, { key: 'pending', label: 'Pending', right: true }]} /></Panel>
+    <Panel title="Requests" flush><Table rows={d.requests} empty={<Empty title="No leave requests yet" />} cols={[{ key: 'leaveType', label: 'Type' }, { key: 'startDate', label: 'Dates', cell: (r) => `${fmtDate(r.startDate)}${r.endDate !== r.startDate ? ` to ${fmtDate(r.endDate)}` : ''}` }, { key: 'days', label: 'Days', right: true }, { key: 'reason', label: 'Reason', cell: (r) => <span className="line-clamp-2 min-w-40">{r.reason}</span> }, { key: 'status', label: 'Decision', cell: (r) => <><Badge value={r.status} />{r.decisionReason && <p className="mt-1 text-sm text-muted">{r.decisionReason}</p>}</> }, { key: 'x', label: '', right: true, cell: (r) => (r.status === 'PENDING' || (r.status === 'APPROVED' && r.startDate > today())) && <Button small onClick={() => confirm({ title: 'Cancel this leave?', body: `${r.leaveType}, ${fmtDate(r.startDate)} to ${fmtDate(r.endDate)}.`, action: 'Cancel leave', danger: true, run: async () => { await api.post(`/leaves/${r.id}/cancel`); await l.reload(); } })}>Cancel</Button> }]} /></Panel>
+    </div>}</Load></Page>;
+}
+
+export function Profile() {
+  const { session } = useSession(), me = useLoad('/employees/me'), toast = useToast();
+  return <Page title="My profile"><Load from={me}>{(d: any) => <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]"><section className="navy frame flex flex-wrap items-center gap-6 p-6 sm:p-8 lg:col-span-2"><Avatar id={d.id} name={d.fullName} version={d.photoVersion} size="size-24 !text-3xl" /><div><p className="figure text-3xl">{d.fullName}</p><p className="mt-2 text-lg">{d.employeeCode}</p><p className="text-muted">{[d.designation, d.department].filter(Boolean).join(', ')}</p></div></section><Panel title="Employment" className="lg:row-span-2">
+    <Facts items={[['Designation', d.designation], ['Department', d.department], ['Category', label(d.category)], ['Employment type', label(d.employmentType)], ['Joining date', fmtDate(d.joiningDate)], ['Weekly working days', d.workingDays.length ? d.workingDays.map((n: number) => DAY_NAMES[n - 1]).join(', ') : 'As set by your shift'], ['Access level', label(d.role)], ['Last sign-in', fmtDateTime(d.lastLoginAt)]]} /><p className="mt-5 text-sm text-muted">Contact administration to change any of these details or your photograph.</p></Panel>
+    <Panel title="Contact details"><Contact d={d} onDone={() => { toast.ok('Contact details saved.'); void me.reload(); }} /></Panel>
+    {!session!.viewer && <Panel title="Change password" className="lg:col-start-2"><NewPassword min={session!.minPasswordLength} seen={session!.user.role !== 'SUPER_ADMIN'} onDone={async () => { toast.ok('Password changed.'); await me.reload(); }} /></Panel>}</div>}</Load></Page>;
+}
+function Contact({ d, onDone }: { d: any; onDone: () => void }) {
+  const [phone, setP] = useState(d.phone ?? ''), [email, setE] = useState(d.email ?? '');
+  return <Form submit="Save contact details" onSubmit={async () => { await api.patch('/employees/me', { phone, email }); onDone(); }}><Text label="Phone number" name="phone" type="tel" value={phone} onChange={setP} /><Text label="Email address" name="email" type="email" value={email} onChange={setE} /></Form>;
+}
+export function AccountSecurity() {
+  const { session } = useSession(), me = useLoad('/employees/me'), toast = useToast();
+  return <Page title="Account security"><div className="grid items-start gap-4 lg:grid-cols-2"><Panel title="Change password"><NewPassword min={session!.minPasswordLength} seen={session!.user.role !== 'SUPER_ADMIN'} onDone={async () => { toast.ok('Password changed.'); await me.reload(); }} /></Panel>
+    <Panel title="Registered device"><Load from={me}>{(d: any) => <><Facts items={[['Device', d.device.label], ['System', d.device.platform], ['Registered', fmtDateTime(d.device.enrolledAt)], ['Last confirmed', fmtDateTime(d.device.lastVerifiedAt)], ['Password changed', fmtDateTime(d.passwordChangedAt)], ['Authenticator code', d.mfaEnabled ? 'On' : 'Not required for your account']]} /><div className="mt-5"><Note>Your account works only on this device. New phone? Sign in on it and ask for approval; this one is then signed out. If you lose it, tell administration at once.</Note></div></>}</Load></Panel></div></Page>;
+}
+export { addDays };
