@@ -10,7 +10,7 @@ import { temporaryPassword } from '../lib/crypto.js';
 import { bad, conflict, forbidden, notFound } from '../lib/errors.js';
 import { PERMISSIONS, SUPER } from '../lib/permissions.js';
 import { checkPasswordRules, readPassword, storedPassword } from '../lib/passwords.js';
-import { setTiming, timingOf, zTiming } from '../lib/timing.js';
+import { setTiming, timingOf, zGrace, zTiming } from '../lib/timing.js';
 import { employeeTemplate, label, readXlsx, sendTable, sendXlsx } from '../lib/export.js';
 import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, filesOnlyForAdmins } from '../middleware/http.js';
 import { PASSWORD_REQUEST_MS } from './auth.js';
@@ -30,6 +30,7 @@ const details = {
   category: z.enum(CATEGORY), employmentType: z.enum(EMPLOYMENT), joiningDate: zDate,
   departmentId: blank(uuid) as z.ZodType<string | null>, designationId: blank(uuid) as z.ZodType<string | null>,
   workingDays: z.array(z.number().int().min(1).max(7)).max(7).transform((d) => [...new Set(d)].sort()).default([]), attendanceExempt: z.boolean().default(false),
+  graceMinutes: zGrace.nullish(),
 };
 const zDetails = z.object(details);
 /** A password typed by the administrator. Empty: the server makes one. */
@@ -42,7 +43,7 @@ const include = {
 type Row = Prisma.EmployeeGetPayload<{ include: typeof include }>;
 const view = (e: Row) => ({
   id: e.id, employeeCode: e.employeeCode, fullName: e.fullName, phone: e.phone, email: e.email, category: e.category, employmentType: e.employmentType,
-  joiningDate: fromDbDate(e.joiningDate), leavingDate: e.leavingDate && fromDbDate(e.leavingDate), workingDays: e.workingDays, attendanceExempt: e.attendanceExempt,
+  joiningDate: fromDbDate(e.joiningDate), leavingDate: e.leavingDate && fromDbDate(e.leavingDate), workingDays: e.workingDays, attendanceExempt: e.attendanceExempt, graceMinutes: e.graceMinutes,
   departmentId: e.departmentId, department: e.department?.name ?? null, designationId: e.designationId, designation: e.designation?.name ?? null,
   role: e.user.roleKey, main: e.user.superAdminSlot === 1, status: e.user.status, lastLoginAt: e.user.lastLoginAt, lockedUntil: e.user.lockedUntil && e.user.lockedUntil > now() ? e.user.lockedUntil : null,
   deviceStatus: e.user.devices[0]?.status ?? null, online: e.user.sessions.some((s) => s.expiresAt > now()), photoVersion: e.photo?.updatedAt.getTime() ?? null, createdAt: e.createdAt,
@@ -204,7 +205,7 @@ employees.put('/:id', can('employees.edit'), route(async (req) => {
     if (timing && !b.attendanceExempt) await setTiming(tx, req, { employee: { id: old.id, employeeCode: old.employeeCode, departmentId: b.departmentId, workingDays: b.workingDays } }, timing);
   });
   const before: Record<string, unknown> = { ...old, joiningDate: fromDbDate(old.joiningDate) };
-  const changed = Object.keys(b).filter((k) => JSON.stringify(before[k]) !== JSON.stringify((b as any)[k]));
+  const changed = Object.keys(b).filter((k) => (b as any)[k] !== undefined && JSON.stringify(before[k]) !== JSON.stringify((b as any)[k]));
   await audit(req, { action: 'EMPLOYEE_UPDATED', entity: 'Employee', entityId: old.id, detail: { employeeCode: old.employeeCode, previous: Object.fromEntries(changed.map((k) => [k, before[k]])), current: Object.fromEntries(changed.map((k) => [k, (b as any)[k]])) } });
 }));
 

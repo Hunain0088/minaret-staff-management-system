@@ -178,7 +178,7 @@ async function describe(req: Request) {
   return {
     stage: a.session.stage, csrfToken: a.session.csrfToken, serverTime: now(), idleMinutes: cfg.security.idleMinutes,
     minPasswordLength: cfg.security.minPasswordLength,
-    user: { main: a.user.superAdminSlot === 1 && !a.viewer, id: a.user.id, employeeId: a.employee.id, employeeCode: a.employee.employeeCode, fullName: a.employee.fullName, role: a.user.roleKey, permissions: full ? [...a.permissions] : [], attendanceExempt: a.employee.attendanceExempt },
+    user: { main: a.user.superAdminSlot === 1 && !a.viewer, id: a.user.id, employeeId: a.employee.id, employeeCode: a.employee.employeeCode, fullName: a.employee.fullName, role: a.user.roleKey, permissions: full ? [...a.permissions] : [], attendanceExempt: a.employee.attendanceExempt, category: a.employee.category, designation: full && a.employee.designationId ? (await db.designation.findUnique({ where: { id: a.employee.designationId } }))?.name ?? null : null },
     viewer: a.viewer ? { fullName: a.viewer.employee.fullName, employeeCode: a.viewer.employee.employeeCode } : null,
     replaces: replaces?.label ?? null,
     device: device && { label: device.label, status: device.status, verificationCode: device.status === 'PENDING' ? device.request?.verificationCode : device.newState === 'PENDING' ? device.newCode : undefined, newAddress: device.newState === 'PENDING' },

@@ -6,7 +6,7 @@ import { Form, Modal, Password, Text } from './ui';
 export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; cloud?: boolean }
 export interface Session {
   stage: 'DEVICE_REQUEST' | 'DEVICE_PENDING' | 'DEVICE_ENROLL' | 'DEVICE_VERIFY' | 'MFA_SETUP' | 'MFA_VERIFY' | 'FULL'; csrfToken: string; serverTime: string; minPasswordLength: number;
-  user: { main?: boolean; id: string; employeeId: string; employeeCode: string; fullName: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'; permissions: string[]; attendanceExempt: boolean }; replaces?: string | null; viewer?: { fullName: string; employeeCode: string } | null; device: { label: string; newAddress?: boolean; verificationCode?: string } | null;
+  user: { main?: boolean; id: string; employeeId: string; employeeCode: string; fullName: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'; permissions: string[]; attendanceExempt: boolean; category: string; designation: string | null }; replaces?: string | null; viewer?: { fullName: string; employeeCode: string } | null; device: { label: string; newAddress?: boolean; verificationCode?: string } | null;
 }
 export type Problem = { code: string; message: string } | null;
 interface Ctx { config: Config | null; session: Session | null; ready: boolean; problem: Problem; network: 'checking' | 'ok' | 'blocked' | 'offline'; refresh: () => Promise<void>; reloadConfig: () => Promise<void>; signOut: () => Promise<void>; clear: () => void; can: (...p: string[]) => boolean }

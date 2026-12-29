@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api, DAYS, fmtClock, fmtDate, fmtDateTime, fmtDelay, fmtMinutes, fmtTime, label, monthName, qs, today, addDays, useLoad, useServerClock, weekday } from '../lib';
 import { useSession } from '../session';
 import { Badge, Button, Check, DateRange, DayStatus, DayStrip, Empty, ExcelButton, Field, Form, Legend, Load, MonthGrid, STATUS_LEGEND, Modal, Note, Num, Page, Panel, Person, Select, Switch, Table, Tabs, Text, useConfirm, useToast } from '../ui';
-import { opts, recordCols, TimingFields, type Timing } from './employees';
+import { opts, plus, recordCols, TimingFields, type Timing } from './employees';
 import { asked, CorrectionForm, CORRECTION_TYPES, EditAttendance, RecordModal, type EditDay } from './me';
 
 export const STATUS_OPTS: [string, string][] = ['PRESENT', 'LATE', 'ABSENT', 'HALF_DAY', 'EARLY_DEPARTURE', 'ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF', 'MISSING_CHECKOUT'].map((s) => [s, label(s)]);
@@ -83,16 +83,29 @@ function LeaveRules({ d, dep, done }: { d: any; dep: string; done: () => Promise
     <ul className="divide-y">{f.map((t) => <li key={t.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5"><Check label={<span className="font-medium">{t.name}</span>} checked={t.allowed} onChange={(allowed) => put(t.id, { allowed })} />{!t.allowed ? <span className="text-sm text-muted">Not for this department</span> : t.tracksBalance ? <span className="flex items-center gap-2"><input type="number" min={0} max={365} aria-label={`${t.name}, days per year`} className="input !w-24 text-right" value={Number.isNaN(t.days) ? '' : t.days} onChange={(e) => put(t.id, { days: e.target.valueAsNumber })} /><span className="w-32 text-sm text-muted">{t.days === t.defaultDays ? 'days, as general' : `days, general ${t.defaultDays}`}</span></span> : <span className="text-sm text-muted">No limit</span>}</li>)}</ul></Form></Panel>;
 }
 
-const plus = (t: string, min: number) => { const [h, m] = t.split(':').map(Number), x = (h * 60 + m + min) % 1440; return fmtClock(`${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`); };
+/** Grace period of each person. Empty: that of the shift. */
+function GracePeople({ onClose }: { onClose: () => void }) {
+  const l = useLoad<any[]>('/org/grace/people'), toast = useToast(), [v, set] = useState<Record<string, number>>({}), [q, setQ] = useState('');
+  const val = (p: any) => (p.id in v ? v[p.id] : p.graceMinutes ?? NaN), same = (p: any) => (Number.isNaN(val(p)) ? p.graceMinutes === null : val(p) === p.graceMinutes);
+  return <Load from={l}>{(rows) => { const changed = rows.filter((p) => !same(p)), shown = rows.filter((p) => `${p.fullName} ${p.employeeCode} ${p.department ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+    return <Form submit={changed.length ? `Save ${changed.length} ${changed.length === 1 ? 'change' : 'changes'}` : 'Save grace time'} onCancel={onClose} onSubmit={async () => { if (!changed.length) throw new Error('Nothing was changed.'); await api.put('/org/grace/people', { people: changed.map((p) => ({ employeeId: p.id, graceMinutes: Number.isNaN(val(p)) ? null : val(p) })) }); toast.ok('Grace time saved.'); onClose(); }}>
+      <p className="text-muted">Write the minutes for one person. Leave it empty to follow the shift. It applies from the next check-in.</p>
+      <Text label="Search" name="q" value={q} onChange={setQ} placeholder="Name, Employee ID or department" />
+      <div className="grid gap-3">{shown.map((p) => { const own = !Number.isNaN(val(p)), min = own ? val(p) : p.shiftGrace; return <div key={p.id} className="grid items-end gap-x-4 border-b pb-3 last:border-0 sm:grid-cols-[1fr_9rem]"><div className="min-w-0 pb-2"><strong>{p.fullName}</strong> <span className="text-sm text-muted">{p.employeeCode}{p.department && `, ${p.department}`}</span><span className="block text-sm text-muted">{p.startTime ? `${own ? 'Own grace time' : 'As the shift'}: starts ${fmtClock(p.startTime)}, late after ${plus(p.startTime, min ?? 0)}` : 'No shift today'}</span></div><Num label="Minutes" name={`grace-${p.id}`} min={0} max={120} value={val(p)} placeholder={String(p.shiftGrace ?? '')} onChange={(n) => set((o) => ({ ...o, [p.id]: n }))} /></div>; })}{!shown.length && <Empty title="Nobody matches" />}</div></Form>; }}</Load>;
+}
+function GraceTime(p: Parameters<typeof GraceForm>[0]) {
+  const [tab, setTab] = useState<'shift' | 'person'>('person');
+  return <Modal title="Grace time" size="max-w-xl" onClose={p.onClose}><Tabs value={tab} onChange={setTab} items={[['person', 'Each person'], ['shift', 'Whole shift']]} /><div className="mt-4">{tab === 'person' ? <GracePeople onClose={p.onClose} /> : <GraceForm {...p} />}</div></Modal>;
+}
 /** One place for the grace period of every shift. */
 function GraceForm({ shifts, onClose, onDone }: { shifts: { id: string; name: string; startTime: string; graceMinutes: number }[]; onClose: () => void; onDone: () => unknown }) {
   const toast = useToast(), [v, set] = useState<Record<string, number>>(() => Object.fromEntries(shifts.map((s) => [s.id, s.graceMinutes]))), [all, setAll] = useState(shifts[0]?.graceMinutes ?? 5), [from, setFrom] = useState(addDays(today(), 1));
   const changed = shifts.filter((s) => v[s.id] !== s.graceMinutes);
-  return <Modal title="Grace time" size="max-w-xl" onClose={onClose}><Form submit="Save grace time" onCancel={onClose} onSubmit={async () => { if (!changed.length) throw new Error('Nothing was changed.'); await api.post('/org/grace', { from, shifts: changed.map((s) => ({ shiftId: s.id, graceMinutes: v[s.id] })) }); toast.ok('Grace time saved.'); onClose(); await onDone(); }}>
-    <p className="text-muted">Minutes after the start that still count as on time. After that the check-in is late.</p>
+  return <Form submit="Save grace time" onCancel={onClose} onSubmit={async () => { if (!changed.length) throw new Error('Nothing was changed.'); await api.post('/org/grace', { from, shifts: changed.map((s) => ({ shiftId: s.id, graceMinutes: v[s.id] })) }); toast.ok('Grace time saved.'); onClose(); await onDone(); }}>
+    <p className="text-muted">Minutes after the start that still count as on time. After that the check-in is late. People with a grace time of their own keep it.</p>
     {shifts.length > 1 && <div className="flex items-end gap-3 rounded-xl border p-3.5"><div className="min-w-0 flex-1"><Num label="Same for every shift (minutes)" name="all" min={0} max={120} value={all} onChange={setAll} /></div><Button onClick={() => set(Object.fromEntries(shifts.map((s) => [s.id, all])))}>Set for all</Button></div>}
     <div className="grid gap-3">{shifts.map((s) => <div key={s.id} className="grid items-end gap-x-4 sm:grid-cols-[1fr_9rem]"><div className="min-w-0 pb-2"><strong>{s.name}</strong><span className="block text-sm text-muted">Starts {fmtClock(s.startTime)}, late after {plus(s.startTime, v[s.id] || 0)}</span></div><Num label="Minutes" name={`grace-${s.id}`} min={0} max={120} value={v[s.id]} onChange={(n) => set((p) => ({ ...p, [s.id]: n }))} /></div>)}</div>
-    <Select label="Starts to apply" name="from" value={from} onChange={setFrom} options={[[addDays(today(), 1), `Tomorrow, ${fmtDate(addDays(today(), 1))}`], [today(), `Today, ${fmtDate(today())}`]]} hint="Whoever has already checked in today keeps the present result." /></Form></Modal>;
+    <Select label="Starts to apply" name="from" value={from} onChange={setFrom} options={[[addDays(today(), 1), `Tomorrow, ${fmtDate(addDays(today(), 1))}`], [today(), `Today, ${fmtDate(today())}`]]} hint="Whoever has already checked in today keeps the present result." /></Form>;
 }
 export function Shifts() {
   const s = useLoad<any[]>('/org/shifts'), a = useLoad<any[]>('/org/shift-assignments'), [ed, setEd] = useState<any>(null), [as, setAs] = useState(false), [grace, setGrace] = useState(false), confirm = useConfirm(), toast = useToast();
@@ -107,7 +120,7 @@ export function Shifts() {
       <div className="grid gap-4 sm:grid-cols-3"><Text label="Starts to apply" name="effectiveFrom" type="date" min={today()} value={ed.effectiveFrom} onChange={(v) => setEd({ ...ed, effectiveFrom: v })} /><Text label="Start time" name="startTime" type="time" value={ed.startTime} onChange={(v) => setEd({ ...ed, startTime: v })} /><Text label="End time" name="endTime" type="time" value={ed.endTime} onChange={(v) => setEd({ ...ed, endTime: v })} hint="Earlier than the start means the next morning." />
         {([['graceMinutes', 'Late grace period', 'Minutes after the start that still count as on time'], ['earlyLeaveMinutes', 'Early leave allowance', 'Minutes before the end that still count as full'], ['minWorkMinutes', 'Minimum working time', 'Minutes needed for a full day'], ['halfDayMinutes', 'Half-day limit', 'Fewer minutes than this is a half day'], ['checkInOpensMinutes', 'Check-in opens', 'Minutes before the start'], ['checkOutClosesMinutes', 'Check-out closes', 'Minutes after the end']] as const).map(([k, l, h]) => <Num key={k} label={l} name={k} hint={h} min={0} value={ed[k]} onChange={(v) => setEd({ ...ed, [k]: v })} />)}</div>
       <Field label="Working days" name="workingDays">{() => <div className="flex flex-wrap gap-x-4">{DAYS.map((d, i) => <Check key={d} label={d} checked={ed.workingDays.includes(i + 1)} onChange={(on) => setEd({ ...ed, workingDays: on ? [...ed.workingDays, i + 1] : ed.workingDays.filter((x: number) => x !== i + 1) })} />)}</div>}</Field></Form></Modal>}
-    {grace && <GraceForm shifts={s.data!.filter((x) => x.active).map((x) => ({ ...(x.versions[0] ?? cur(x)), id: x.id, name: x.name }))} onClose={() => setGrace(false)} onDone={s.reload} />}
+    {grace && <GraceTime shifts={s.data!.filter((x) => x.active).map((x) => ({ ...(x.versions[0] ?? cur(x)), id: x.id, name: x.name }))} onClose={() => setGrace(false)} onDone={s.reload} />}
     {as && <Modal title="Assign shift" onClose={() => setAs(false)}><AssignForm shifts={s.data!} onCancel={() => setAs(false)} onDone={() => { setAs(false); toast.ok('Shift assigned.'); void a.reload(); }} /></Modal>}</Page>;
 }
 /** All shifts on one 24-hour line: when check-in opens, the grace period, the working hours, and when check-out closes. */

@@ -35,7 +35,7 @@ export async function bootstrap() {
     for (const n of nets) { assertSensibleAllowRange(n); await db.authorizedNetwork.create({ data: { cidr: parseCidr(n).cidr, label: 'Initial network (from server configuration)' } }); }
     // The cloud starts empty, so the school's usual day is prepared. It can be changed for each department and person.
     if (isCloud() && !(await db.shift.count())) {
-      const from = toDbDate(localDate()), s = await db.shift.create({ data: { name: 'Standard teacher shift', type: 'MORNING', versions: { create: { effectiveFrom: from, startTime: '07:40', endTime: '14:00', graceMinutes: 5, earlyLeaveMinutes: 5, minWorkMinutes: 330, halfDayMinutes: 180, checkInOpensMinutes: 120, checkOutClosesMinutes: 240, workingDays: [1, 2, 3, 4, 5, 6] } } } });
+      const from = toDbDate(localDate()), s = await db.shift.create({ data: { name: 'Standard shift', type: 'MORNING', versions: { create: { effectiveFrom: from, startTime: '07:40', endTime: '14:00', graceMinutes: 5, earlyLeaveMinutes: 5, minWorkMinutes: 330, halfDayMinutes: 180, checkInOpensMinutes: 120, checkOutClosesMinutes: 240, workingDays: [1, 2, 3, 4, 5, 6] } } } });
       await db.shiftAssignment.create({ data: { shiftId: s.id, scope: 'ALL', kind: 'REGULAR', effectiveFrom: from } });
     }
     await setState('initialized', new Date().toISOString());

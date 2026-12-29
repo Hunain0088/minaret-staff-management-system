@@ -6,8 +6,9 @@ import { reclassifyAbsences } from '../lib/attendance.js';
 import { addDays, fromDbDate, localDate, now, toDbDate } from '../lib/clock.js';
 import { bad, conflict, notFound } from '../lib/errors.js';
 import { PERMISSIONS } from '../lib/permissions.js';
-import { setTiming, timingOf, zTiming, type Timing } from '../lib/timing.js';
-import { body, can, id, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zTime } from '../middleware/http.js';
+import { loadSchedule } from '../lib/schedule.js';
+import { setTiming, timingOf, zGrace, zTiming, type Timing } from '../lib/timing.js';
+import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zTime } from '../middleware/http.js';
 
 export const org = Router();
 org.use(requireUser);
@@ -99,7 +100,7 @@ org.post('/shifts/:id/versions', can('shifts.manage'), route(async (req) => {
  * recorded with, so changing today's rules never turns somebody who already checked in into late or on time.
  */
 org.post('/grace', can('shifts.manage'), route(async (req) => {
-  const b = body(req, z.object({ from: zDate, shifts: z.array(z.object({ shiftId: uuid, graceMinutes: z.number({ message: 'Enter the minutes' }).int('Enter whole minutes').min(0).max(120, 'At most 120 minutes') })).min(1, 'Nothing was changed').max(200) }));
+  const b = body(req, z.object({ from: zDate, shifts: z.array(z.object({ shiftId: uuid, graceMinutes: zGrace })).min(1, 'Nothing was changed').max(200) }));
   if (b.from < localDate()) throw bad('Changes cannot start in the past.');
   const from = toDbDate(b.from), createdById = req.auth!.user.id;
   await db.$transaction(async (tx) => {
@@ -115,6 +116,24 @@ org.post('/grace', can('shifts.manage'), route(async (req) => {
       // Rules already planned for later would otherwise bring the old value back.
       await tx.shiftVersion.updateMany({ where: { shiftId, effectiveFrom: { gt: from } }, data: { graceMinutes } });
       await audit(req, { action: 'GRACE_CHANGED', entity: 'Shift', entityId: shiftId, detail: { shift: s.name, previous: base?.graceMinutes ?? null, current: graceMinutes, from: b.from } }, tx);
+    }
+  });
+}));
+/** Everybody with the grace period that applies today, and whether it is their own or that of the shift. */
+org.get('/grace/people', can('shifts.manage'), route(async (req) => {
+  const today = localDate(), [people, plan] = await Promise.all([
+    db.employee.findMany({ where: { AND: [inScope(req.auth!), { attendanceExempt: false, user: { status: 'ACTIVE' } }] }, include: { department: true }, orderBy: { fullName: 'asc' } }), loadSchedule(today, today)]);
+  return people.map((e) => { const s = plan({ ...e, graceMinutes: null }, today).shift; return { id: e.id, employeeCode: e.employeeCode, fullName: e.fullName, department: e.department?.name ?? null, startTime: s?.startTime ?? null, shiftGrace: s?.graceMinutes ?? null, graceMinutes: e.graceMinutes }; });
+}));
+/** Grace period of single people, from their next check-in. Empty: that of the shift again. */
+org.put('/grace/people', can('shifts.manage'), route(async (req) => {
+  const { people } = body(req, z.object({ people: z.array(z.object({ employeeId: uuid, graceMinutes: zGrace.nullable() })).min(1, 'Nothing was changed').max(500) }));
+  const before = [] as { employeeCode: string; graceMinutes: number | null }[]; for (const p of people) before.push(await scopedEmployee(req, p.employeeId));
+  await db.$transaction(async (tx) => {
+    for (const [n, p] of people.entries()) {
+      if (before[n].graceMinutes === p.graceMinutes) continue;
+      await tx.employee.update({ where: { id: p.employeeId }, data: { graceMinutes: p.graceMinutes } });
+      await audit(req, { action: 'GRACE_CHANGED', entity: 'Employee', entityId: p.employeeId, detail: { employeeCode: before[n].employeeCode, previous: before[n].graceMinutes ?? 'as the shift', current: p.graceMinutes ?? 'as the shift' } }, tx);
     }
   });
 }));

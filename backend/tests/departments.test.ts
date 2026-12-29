@@ -29,8 +29,8 @@ describe('check-in and check-out times on the form', () => {
   const today = async (p: Phone) => (await p.get('/attendance/today')).body.data.shift, times = async (id: string) => (await admin1.phone.get(`/employees/${id}`)).body.data.timing;
   it('come from the department, or are set for one person', async () => {
     expect(await today(t2.phone)).toMatchObject({ startTime: '09:00', endTime: '17:00', graceMinutes: 10 }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00', endTime: '14:00' });
-    expect((await admin1.phone.get('/org/departments')).body.data.map((d: any) => [d.name, d.timing.startTime]).sort()).toEqual([['Accounts', '09:00'], ['Primary', '08:00']]); expect((await admin1.phone.get('/org/timing')).body.data).toEqual({ startTime: '08:00', endTime: '14:00' });
-    const r = await admin1.phone.post('/employees', person('MES-0300', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); expect(r.status).toBe(200); expect(await times(r.body.data.id)).toEqual({ startTime: '07:40', endTime: '13:30' }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00' });
+    expect((await admin1.phone.get('/org/departments')).body.data.map((d: any) => [d.name, d.timing.startTime]).sort()).toEqual([['Accounts', '09:00'], ['Primary', '08:00']]); expect((await admin1.phone.get('/org/timing')).body.data).toEqual({ startTime: '08:00', endTime: '14:00', graceMinutes: 10 });
+    const r = await admin1.phone.post('/employees', person('MES-0300', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); expect(r.status).toBe(200); expect(await times(r.body.data.id)).toMatchObject({ startTime: '07:40', endTime: '13:30' }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00' });
     // The same times again: one shift for both people. The times of the department: nothing of their own.
     await admin1.phone.post('/employees', person('MES-0301', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); await admin1.phone.post('/employees', person('MES-0302', { departmentId: primary, timing: { startTime: '08:00', endTime: '14:00' } }));
     expect(await db.shift.count({ where: { name: { startsWith: 'Timing 07:40' } } })).toBe(1); expect(await db.shiftAssignment.count({ where: { scope: 'EMPLOYEE' } })).toBe(2);
@@ -38,7 +38,7 @@ describe('check-in and check-out times on the form', () => {
   });
   it('can be changed later, and earlier days keep the old times', async () => {
     const e = await db.employee.findUniqueOrThrow({ where: { employeeCode: 'MES-0300' } }), put = (timing: object) => admin1.phone.put(`/employees/${e.id}`, { ...person('MES-0300', { departmentId: primary, timing }), password: undefined });
-    await at('2026-02-04', '07:00'); expect((await put({ startTime: '10:00', endTime: '15:00' })).status).toBe(200); expect(await times(e.id)).toEqual({ startTime: '10:00', endTime: '15:00' });
+    await at('2026-02-04', '07:00'); expect((await put({ startTime: '10:00', endTime: '15:00' })).status).toBe(200); expect(await times(e.id)).toMatchObject({ startTime: '10:00', endTime: '15:00' });
     const { loadSchedule } = await import('../src/lib/schedule.js'), plan = await loadSchedule('2026-02-02', '2026-02-04'); expect([plan(e, '2026-02-03').shift!.startTime, plan(e, '2026-02-04').shift!.startTime]).toEqual(['07:40', '10:00']);
     expect((await put({ startTime: '10:00', endTime: '15:00' })).status).toBe(200); expect(await db.shiftAssignment.count({ where: { employeeId: e.id, cancelledAt: null } })).toBe(2);
   });
@@ -66,4 +66,22 @@ describe('grace time', () => {
     await at('2026-02-18', '07:00'); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(20); expect(await db.auditLog.count({ where: { action: 'GRACE_CHANGED' } })).toBeGreaterThan(all.length);
   });
   it('is refused for the past, for impossible values and for employees', async () => { await admin1.phone.signIn(admin1); const a = await shift('Timing 09:00 to 17:00'); for (const [d, n] of [['2026-02-17', 5], ['2026-02-19', 121], ['2026-02-19', -1], ['2026-02-19', 2.5]] as const) expect((await set(d, [a.id, n])).status).toBe(400); expect((await t2.phone.post('/org/grace', { from: '2026-02-19', shifts: [{ shiftId: a.id, graceMinutes: 60 }] })).status).toBe(403); });
+  it('can be set for one person, on creation and later, and wins over the shift', async () => {
+    await at('2026-02-19', '09:12'); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(20); await reauth(admin1);
+    const own = (graceMinutes: number | null, employeeId = t2.id) => admin1.phone.put('/org/grace/people', { people: [{ employeeId, graceMinutes }] }), a = await shift('Timing 09:00 to 17:00');
+    expect((await own(5)).status).toBe(200); expect(await graceOf(t2)).toBe(5); expect(await db.auditLog.count({ where: { action: 'GRACE_CHANGED', entity: 'Employee' } })).toBe(1);
+    expect((await admin1.phone.get('/org/grace/people')).body.data.find((p: any) => p.id === t2.id)).toMatchObject({ shiftGrace: 20, graceMinutes: 5, startTime: '09:00' });
+    // One grace period for the whole shift leaves the person's own alone, and the person's own never reaches the shift.
+    await set('2026-02-19', [a.id, 30]); expect(await graceOf(t2)).toBe(5); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'LATE', lateMinutes: 12 });
+    const r = await admin1.phone.post('/employees', person('MES-0391', { departmentId: accounts, graceMinutes: 0, timing: { startTime: '11:00', endTime: '17:00' } })); expect(r.status).toBe(200);
+    expect((await admin1.phone.get(`/employees/${r.body.data.id}`)).body.data).toMatchObject({ graceMinutes: 0, timing: { startTime: '11:00', graceMinutes: 30 } }); expect((await shift('Timing 11:00 to 17:00')).versions[0].graceMinutes).toBe(30);
+    // The edit form: a number sets it, empty follows the shift again, and a form that does not mention it changes nothing.
+    const put = (more: object) => admin1.phone.put(`/employees/${r.body.data.id}`, { ...person('MES-0391', { departmentId: accounts, ...more }), password: undefined }), now = async () => (await db.employee.findUniqueOrThrow({ where: { id: r.body.data.id } })).graceMinutes;
+    expect((await put({ graceMinutes: 25 })).status).toBe(200); expect(await now()).toBe(25); await put({}); expect(await now()).toBe(25); await put({ graceMinutes: null }); expect(await now()).toBeNull();
+    for (const n of [121, -1, 2.5, '5']) expect((await put({ graceMinutes: n })).status).toBe(400); expect((await own(121)).status).toBe(400);
+    // Today was recorded with 5 and stays so; the next day follows the shift.
+    expect((await own(null)).status).toBe(200); expect(await graceOf(t2)).toBe(5); await at('2026-02-20', '07:00'); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(30);
+    expect((await t2.phone.get('/org/grace/people')).status).toBe(403); expect((await t2.phone.put('/org/grace/people', { people: [{ employeeId: t2.id, graceMinutes: 90 }] })).status).toBe(403);
+  });
+  it('the session names the job of the person', async () => { expect((await t2.phone.get('/auth/session')).body.data.user).toMatchObject({ category: expect.any(String), designation: null }); });
 });

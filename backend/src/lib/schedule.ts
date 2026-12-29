@@ -7,7 +7,7 @@ export interface ShiftSnapshot {
 }
 export type DayKind = 'WORKING' | 'WEEKLY_OFF' | 'HOLIDAY' | 'ON_LEAVE' | 'UNASSIGNED';
 export interface DayPlan { kind: DayKind; shift: ShiftSnapshot | null; label: string | null }
-export interface SchedulableEmployee { id: string; departmentId: string | null; workingDays: number[] }
+export interface SchedulableEmployee { id: string; departmentId: string | null; workingDays: number[]; graceMinutes: number | null }
 
 export const isOvernight = (s: Pick<ShiftSnapshot, 'startTime' | 'endTime'>) => s.endTime <= s.startTime;
 export function shiftWindow(date: string, s: ShiftSnapshot) {
@@ -46,7 +46,7 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
       const v = a.shift.versions.find((x) => fromDbDate(x.effectiveFrom) <= date);
       if (!v) continue;
       shift = {
-        shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, startTime: v.startTime, endTime: v.endTime, graceMinutes: v.graceMinutes,
+        shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, startTime: v.startTime, endTime: v.endTime, graceMinutes: e.graceMinutes ?? v.graceMinutes,
         earlyLeaveMinutes: v.earlyLeaveMinutes, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes,
         checkInOpensMinutes: v.checkInOpensMinutes, checkOutClosesMinutes: v.checkOutClosesMinutes, workingDays: e.workingDays.length ? e.workingDays : v.workingDays,
       };

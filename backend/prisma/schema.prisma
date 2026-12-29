@@ -253,6 +253,8 @@ model Employee {
   leavingDate      DateTime?                     @db.Date
   /// ISO weekdays (1 = Monday). Empty means "use the assigned shift's working days".
   workingDays      Int[]
+  /// Minutes of grace for this person alone. Empty means the grace period of the shift.
+  graceMinutes     Int?
   attendanceExempt Boolean                       @default(false)
   departmentId     String?                       @db.Uuid
   designationId    String?                       @db.Uuid

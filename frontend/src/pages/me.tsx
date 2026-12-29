@@ -1,7 +1,7 @@
 import { CalendarOff, Check, ChevronLeft, ChevronRight, Clock, LogIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { addDays, api, fmtClock, fmtDate, fmtDateTime, fmtDelay, fmtMinutes, fmtTime, label, longDate, monthEnd, monthName, today, useLoad, useServerClock, weekday, DAY_NAMES } from '../lib';
+import { categoryName, addDays, api, fmtClock, fmtDate, fmtDateTime, fmtDelay, fmtMinutes, fmtTime, label, longDate, monthEnd, monthName, today, useLoad, useServerClock, weekday, DAY_NAMES } from '../lib';
 import { useSession } from '../session';
 import { Area, arrival, Avatar, Badge, Button, DayStatus, Empty, ExcelButton, Facts, Form, Load, Metric, Modal, MonthGrid, Note, Page, Panel, Row, Select, Table, Text, useConfirm, useToast } from '../ui';
 import { prove } from '../devicekey';
@@ -148,7 +148,7 @@ export function MyLeave() {
 export function Profile() {
   const { session } = useSession(), me = useLoad('/employees/me'), toast = useToast();
   return <Page title="My profile"><Load from={me}>{(d: any) => <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]"><section className="navy frame flex flex-wrap items-center gap-6 p-6 sm:p-8 lg:col-span-2"><Avatar id={d.id} name={d.fullName} version={d.photoVersion} size="size-24 !text-3xl" /><div><p className="figure text-3xl">{d.fullName}</p><p className="mt-2 text-lg">{d.employeeCode}</p><p className="text-muted">{[d.designation, d.department].filter(Boolean).join(', ')}</p></div></section><Panel title="Employment" className="lg:row-span-2">
-    <Facts items={[['Designation', d.designation], ['Department', d.department], ['Category', label(d.category)], ['Employment type', label(d.employmentType)], ['Joining date', fmtDate(d.joiningDate)], ['Weekly working days', d.workingDays.length ? d.workingDays.map((n: number) => DAY_NAMES[n - 1]).join(', ') : 'As set by your shift'], ['Access level', label(d.role)], ['Last sign-in', fmtDateTime(d.lastLoginAt)]]} /><p className="mt-5 text-sm text-muted">Contact administration to change any of these details or your photograph.</p></Panel>
+    <Facts items={[['Designation', d.designation], ['Department', d.department], ['Category', categoryName(d.category)], ['Employment type', label(d.employmentType)], ['Joining date', fmtDate(d.joiningDate)], ['Weekly working days', d.workingDays.length ? d.workingDays.map((n: number) => DAY_NAMES[n - 1]).join(', ') : 'As set by your shift'], ['Access level', label(d.role)], ['Last sign-in', fmtDateTime(d.lastLoginAt)]]} /><p className="mt-5 text-sm text-muted">Contact administration to change any of these details or your photograph.</p></Panel>
     <Panel title="Contact details"><Contact d={d} onDone={() => { toast.ok('Contact details saved.'); void me.reload(); }} /></Panel>
     {!session!.viewer && <Panel title="Change password" className="lg:col-start-2"><NewPassword min={session!.minPasswordLength} seen={session!.user.role !== 'SUPER_ADMIN'} onDone={async () => { toast.ok('Password changed.'); await me.reload(); }} /></Panel>}</div>}</Load></Page>;
 }

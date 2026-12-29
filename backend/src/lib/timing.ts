@@ -13,11 +13,14 @@ export type Timing = { startTime: string; endTime: string };
 const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const DEFAULT = { graceMinutes: 5, earlyLeaveMinutes: 5, minWorkMinutes: 330, halfDayMinutes: 180, checkInOpensMinutes: 120, checkOutClosesMinutes: 240, workingDays: [1, 2, 3, 4, 5, 6] };
 type Who = { id: string; departmentId: string | null; workingDays: number[] };
+/** Grace period of one person: a number, or empty for that of the shift. */
+export const zGrace = z.number({ message: 'Enter the minutes, or leave it empty' }).int('Enter whole minutes').min(0, 'Enter 0 or more').max(120, 'At most 120 minutes');
 /** The times that apply to somebody today, without temporary schedules such as Ramadan. */
-export async function timingOf(tx: Tx, who: Who): Promise<Timing | null> {
-  const s = await current(tx, who); return s && { startTime: s.startTime, endTime: s.endTime };
+export async function timingOf(tx: Tx, who: Who): Promise<(Timing & { graceMinutes: number }) | null> {
+  const s = await current(tx, who); return s && { startTime: s.startTime, endTime: s.endTime, graceMinutes: s.graceMinutes };
 }
-async function current(tx: Tx, who: Who) { const today = localDate(); return (await loadSchedule(today, today, tx, true))(who, today).shift; }
+/** The grace period here is that of the shift. One set for the person alone is kept with the person. */
+async function current(tx: Tx, who: Who) { const today = localDate(); return (await loadSchedule(today, today, tx, true))({ ...who, graceMinutes: null }, today).shift; }
 
 /**
  * Check-in and check-out times typed on the form of a person or a department. They become a shift of their own, with the other rules
