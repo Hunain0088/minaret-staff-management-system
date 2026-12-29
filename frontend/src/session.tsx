@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
 import { api, ApiError, setCsrf, setHandlers, syncClock } from './lib';
 import { Form, Modal, Password, Text } from './ui';
 
@@ -23,7 +24,7 @@ function paint(b: Config['branding']) {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<Config | null>(null), [session, setSession] = useState<Session | null>(null), [ready, setReady] = useState(false), [problem, setProblem] = useState<Problem>(null), [network, setNetwork] = useState<Ctx['network']>('checking');
-  const [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);
+  const nav = useNavigate(), [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);
   const role = useRef<string>('');
   const again = useRef<Promise<boolean> | null>(null);
   /** A registered phone signs in by itself when the last session ran out. */
@@ -48,9 +49,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh, reloadConfig]);
   const v = useMemo<Ctx>(() => ({
     config, session, ready, problem, network, refresh, reloadConfig, clear: () => setProblem(null),
-    signOut: async () => { await api.post('/auth/logout', {}, { quiet: true }).catch(() => {}); setSession(null); setProblem(null); },
+    signOut: async () => { await api.post('/auth/logout', {}, { quiet: true }).catch(() => {}); nav('/', { replace: true }); setSession(null); setProblem(null); },
     can: (...p) => p.some((x) => session?.user.permissions.includes(x)),
-  }), [config, session, ready, problem, network, refresh, reloadConfig]);
+  }), [config, session, ready, problem, network, refresh, reloadConfig, nav]);
   return <C value={v}>{children}{ask && <Identity done={ask} />}</C>;
 }
 function Identity({ done }: { done: (ok: boolean) => void }) {

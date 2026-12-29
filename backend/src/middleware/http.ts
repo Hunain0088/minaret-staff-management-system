@@ -162,14 +162,16 @@ export const route = (fn: (req: Request, res: Response) => Promise<unknown>): Re
   const data = await fn(req, res);
   if (!res.headersSent) res.json({ success: true, data: data ?? null });
 };
+/** The checking library has words of its own for a field that was left empty. Nobody outside should read them. */
+const plain = (m: string) => (/^Invalid UUID/.test(m) ? 'Choose one from the list' : /^Invalid (option|input)|^Invalid enum/.test(m) ? 'Choose or enter a valid value' : /^Too (small|big)|^Unrecognized/.test(m) ? 'This value is not allowed here' : m);
 export function body<T extends z.ZodType>(req: Request, schema: T): z.infer<T> {
   const r = schema.safeParse(req.body ?? {});
-  if (!r.success) throw bad('Check the highlighted fields.', r.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })));
+  if (!r.success) throw bad('Check the highlighted fields.', r.error.issues.map((i) => ({ field: i.path.join('.'), message: plain(i.message) })));
   return r.data;
 }
 export function query<T extends z.ZodType>(req: Request, schema: T): z.infer<T> {
   const r = schema.safeParse(req.query);
-  if (!r.success) throw bad('Invalid filter.', r.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })));
+  if (!r.success) throw bad('Invalid filter.', r.error.issues.map((i) => ({ field: i.path.join('.'), message: plain(i.message) })));
   return r.data;
 }
 export const uuid = z.uuid();

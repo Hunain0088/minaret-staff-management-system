@@ -8,7 +8,7 @@ import { prove } from '../devicekey';
 import { NewPassword } from './auth';
 
 export function MarkAttendance({ onDone }: { onDone?: () => void }) {
-  const t = useLoad('/attendance/today', { every: 30_000 }), now = useServerClock(), toast = useToast(), [busy, setBusy] = useState('');
+  const t = useLoad('/attendance/today', { every: 30_000 }), now = useServerClock(), toast = useToast(), confirm = useConfirm(), [busy, setBusy] = useState('');
   const mark = async (action: 'CHECK_IN' | 'CHECK_OUT') => {
     setBusy(action);
     // One key per attempt: if the answer gets lost on weak Wi-Fi, the retry cannot create a second record.
@@ -22,6 +22,8 @@ export function MarkAttendance({ onDone }: { onDone?: () => void }) {
   };
   return <Load from={t}>{(d: any) => {
     const r = d.record, inn = r?.checkInAt, out = r?.checkOutAt, next = inn && !out ? 'CHECK_OUT' : 'CHECK_IN', reason = next === 'CHECK_IN' ? d.checkInReason : d.checkOutReason, allowed = next === 'CHECK_IN' ? d.canCheckIn : d.canCheckOut, done = inn && out;
+    // Before the end of the day one wrong touch would close the day.
+    const early = d.day === 'WORKING' && d.shift && d.shift.startTime < d.shift.endTime && now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' }) < d.shift.endTime;
     const live = inn && !out && !r.finalized ? Math.max(0, Math.floor((+now - Date.parse(inn)) / 6e4)) : r?.workedMinutes;
     return <section className="navy frame p-[15px] sm:p-[19px]" aria-label="Today's attendance">
       <div className="relative z-10"><div className="flex items-center justify-between gap-3"><p className="text-[13px] text-[#d5defb]">Today’s attendance</p>{r ? <DayStatus r={{ ...r, shift: d.shift }} date={d.date} /> : <Badge value={d.day === 'WORKING' ? 'NOT_YET' : d.day}>{d.day === 'WORKING' ? 'Not checked in' : d.dayLabel ?? undefined}</Badge>}</div>
@@ -29,8 +31,8 @@ export function MarkAttendance({ onDone }: { onDone?: () => void }) {
         <div className="mt-4 flex flex-wrap gap-2">{d.networkAuthorized ? <Badge tone="grace">School network · confirmed</Badge> : <Badge tone="off">Not on the school network</Badge>}<Badge tone="ok"><span className="inline-block max-w-[220px] truncate align-bottom">{d.deviceLabel ?? 'Device'} · registered</span></Badge></div>
         {d.shift && d.day === 'WORKING' && d.networkAuthorized && <ArrivalNote d={d} now={now} />}
         <div className="mt-[22px] flex gap-3"><Button variant={next === 'CHECK_IN' && !done ? 'gold' : 'plain'} className="min-h-[48px] flex-1" disabled={!d.canCheckIn || !!busy} busy={busy === 'CHECK_IN'} onClick={() => mark('CHECK_IN')}>{inn ? '✓ Checked in' : 'Check in'}</Button>
-          <Button variant={next === 'CHECK_OUT' && !done ? 'gold' : 'plain'} className="min-h-[48px] flex-1" disabled={!d.canCheckOut || !!busy} busy={busy === 'CHECK_OUT'} onClick={() => mark('CHECK_OUT')}>{out ? '✓ Checked out' : 'Check out'}</Button></div>
-        <p className="mt-2.5 text-[13px] text-[#d5defb]">{done ? 'Your attendance for today is complete.' : allowed ? 'One press is enough. The server saves its own time.' : reason}</p>
+          <Button variant={next === 'CHECK_OUT' && !done ? 'gold' : 'plain'} className="min-h-[48px] flex-1" disabled={!d.canCheckOut || !!busy} busy={busy === 'CHECK_OUT'} onClick={() => (early ? confirm({ title: 'Check out already?', body: `Your day ends at ${fmtClock(d.shift.endTime)}. If you check out now, it counts as leaving early and you cannot check in again today.`, action: 'Check out now', run: () => mark('CHECK_OUT') }) : mark('CHECK_OUT'))}>{out ? '✓ Checked out' : 'Check out'}</Button></div>
+        <p className="mt-2.5 text-[13px] text-[#d5defb]">{done ? 'Your attendance for today is complete.' : allowed ? (next === 'CHECK_IN' ? 'One press is enough. The server saves its own time.' : 'Check out when you leave. The server saves its own time.') : reason}</p>
         <dl className="mt-[18px] flex flex-wrap gap-x-7 gap-y-2">{[['Check in', fmtTime(inn) || '—'], ['Check out', fmtTime(out) || '—'], ['Working time', live ? fmtMinutes(live) : '—']].map(([k, v]) => <div key={k}><dt className="text-[13px] text-[#d5defb]">{k}</dt><dd className="mt-1 font-semibold">{v}</dd></div>)}</dl></div></section>;
   }}</Load>;
 }
