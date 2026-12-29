@@ -100,6 +100,10 @@ describe('half day by the time of check-in', () => {
     await day('2026-02-25', '11:30'); expect((await t2.phone.mark('CHECK_IN')).body.data.status).toBe('LATE'); expect(await db.attendanceRecord.findFirst({ where: { employeeId: t2.id, date: new Date('2026-02-24T00:00:00Z') } })).toMatchObject({ status: 'HALF_DAY' });
     expect((await t2.phone.put(`/org/departments/${accounts}`, { name: 'Accounts', halfDayAfter: null })).status).toBe(403);
   });
+  it('can be given with a new department', async () => {
+    const r = await admin1.phone.post('/org/departments', { name: 'Reception', timing: { startTime: '08:00', endTime: '15:00' }, halfDayAfter: '10:00' }); expect(r.status).toBe(200); expect(await db.department.findUniqueOrThrow({ where: { id: r.body.data.id } })).toMatchObject({ halfDayAfter: '10:00' });
+    expect((await admin1.phone.post('/org/departments', { name: 'Security', timing: { startTime: '08:00', endTime: '15:00' }, halfDayAfter: '07:00' })).status).toBe(400); expect(await db.department.count({ where: { name: 'Security' } })).toBe(0);
+  });
   it('leaves out a time that does not fit the shift, and never cuts into the grace period', async () => {
     const { halfDayFrom } = await import('../src/lib/schedule.js'), s = { startTime: '09:00', endTime: '17:00', graceMinutes: 30 } as any, f = (halfDayAfter: string | null, more = {}) => halfDayFrom('2026-02-23', { ...s, halfDayAfter, ...more })?.toISOString() ?? null;
     expect([f(null), f('08:00'), f('09:00'), f('17:00'), f('09:10'), f('11:00')]).toEqual([null, null, null, null, '2026-02-23T04:30:00.000Z', '2026-02-23T06:00:00.000Z']); expect(f('01:00', { startTime: '20:00', endTime: '04:00' })).toBe('2026-02-23T20:00:00.000Z');
