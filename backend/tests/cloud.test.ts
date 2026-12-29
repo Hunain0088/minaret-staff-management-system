@@ -47,6 +47,10 @@ describe('portal on the internet', () => {
     t = await enroll({ id: e.id, userId: e.userId, code: 'MES-0100', temp: 'Blue-Kite-77-Sky', password: 'Blue-Kite-77-Sky' } as never, approve, new Visitor()); expect((await t.phone.get('/employees/me')).status).toBe(200); expect((await db.device.findFirstOrThrow({ where: { userId: e.userId, status: 'ACTIVE' } })).macAddress).toBeNull();
     // Another internet address is normal for a phone.
     (t.phone as Visitor).from = '39.40.9.9'; expect((await t.phone.signIn(t)).body.data.stage).toBe('FULL');
+    // The list of connected devices follows the person and says who is on the school internet.
+    await db.authorizedNetwork.create({ data: { cidr: `${SCHOOL_IP}/32`, label: 'School internet', kind: 'ALLOW', enabled: true } }); const here = async () => (await main.phone.get('/network')).body.data.connected.find((x: any) => x.employeeCode === 'MES-0100');
+    const away = await here(); expect(away).toMatchObject({ ip: '39.40.9.9', atSchool: false }); expect(away.deviceId).toBe((await db.device.findFirstOrThrow({ where: { userId: e.userId, status: 'ACTIVE' } })).id);
+    (t.phone as Visitor).from = SCHOOL_IP; await t.phone.get('/employees/me'); expect(await here()).toMatchObject({ ip: SCHOOL_IP, atSchool: true }); (t.phone as Visitor).from = '39.40.9.9'; await db.authorizedNetwork.deleteMany(); clearNetworkCache();
     const copy = new Visitor(); copy.cookies = new Map([...t.phone.cookies].filter(([k]) => k.includes('device'))); await copy.login('MES-0100', 'Blue-Kite-77-Sky'); expect((await copy.verifyDevice()).status).toBe(403);
   });
   it('refuses another account in the same browser, but not other people behind the same internet address', async () => {

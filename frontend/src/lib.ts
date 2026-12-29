@@ -88,6 +88,9 @@ export const serverNow = () => new Date(Date.now() + offset);
 export const today = () => isoDate(serverNow());
 export function useServerClock(ms = 1000) { const [t, set] = useState(serverNow); useEffect(() => { const i = setInterval(() => set(serverNow()), ms); return () => clearInterval(i); }, [ms]); return t; }
 
+/** A short number for one phone or computer, so that two with the same name can be told apart. It never changes and is no secret. */
+export const deviceNo = (id?: string | null) => (id ? `D-${id.replace(/-/g, '').slice(0, 5).toUpperCase()}` : '');
+
 /** Everything that waits for Approve or Reject: a new device, or a registered device that came with a new address. */
 export type Waiting = { id: string; key: string; address: boolean; own: boolean; fullName: string; employeeCode: string; label: string; platform: string; code: string; at: string; macAddress: string | null; privateMac: boolean; ipAddress: string; sameMac: string[]; replaces: boolean; first: boolean; old: { macAddress: string | null; ipAddress: string | null } | null; row: any };
 export const waitingRequests = (rows?: any[] | null): Waiting[] => (rows ?? []).filter((r) => r.status === 'PENDING' || r.addressRequest).map((r) => {

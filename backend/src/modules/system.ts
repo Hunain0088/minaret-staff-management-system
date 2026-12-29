@@ -42,13 +42,13 @@ network.get('/', route(async (req) => {
   const [attempts, history, online] = await Promise.all([
     db.securityEvent.findMany({ where: { type: 'UNAUTHORIZED_NETWORK_ATTEMPT' }, orderBy: { createdAt: 'desc' }, take: 30 }),
     db.auditLog.findMany({ where: { entity: 'AuthorizedNetwork' }, orderBy: { createdAt: 'desc' }, take: 30 }),
-    db.session.findMany({ where: { stage: 'FULL', revokedAt: null, expiresAt: { gt: now() }, lastSeenAt: { gt: since } }, include: { device: { select: { label: true, platform: true, macAddress: true } }, user: { select: { roleKey: true, employee: { select: { id: true, employeeCode: true, fullName: true } } } } }, orderBy: { lastSeenAt: 'desc' }, take: 300 }),
+    db.session.findMany({ where: { stage: 'FULL', revokedAt: null, expiresAt: { gt: now() }, lastSeenAt: { gt: since } }, include: { device: { select: { id: true, label: true, platform: true, macAddress: true } }, user: { select: { roleKey: true, employee: { select: { id: true, employeeCode: true, fullName: true } } } } }, orderBy: { lastSeenAt: 'desc' }, take: 300 }),
   ]);
   // The address that phones open first. It shows how to connect, then sends them to the real name.
   const connectUrl = isCloud() ? new URL(env.APP_ORIGIN).origin : env.SERVER_ADDRESS ? `http://${env.SERVER_ADDRESS}` : null;
   return {
     cloud: isCloud(), connectUrl, connectQr: connectUrl && await QRCode.toDataURL(connectUrl, { margin: 1, width: 320 }),
-    connected: online.filter((x) => x.user.employee).map((x) => ({ id: x.id, employeeId: x.user.employee!.id, employeeCode: x.user.employee!.employeeCode, fullName: x.user.employee!.fullName, role: x.user.roleKey, device: x.device?.label ?? null, platform: x.device?.platform ?? null, mac: x.device?.macAddress ?? null, ip: x.ip, lastSeenAt: x.lastSeenAt })),
+    connected: online.filter((x) => x.user.employee).map((x) => ({ id: x.id, employeeId: x.user.employee!.id, employeeCode: x.user.employee!.employeeCode, fullName: x.user.employee!.fullName, role: x.user.roleKey, deviceId: x.device?.id ?? null, atSchool: evaluate(x.ip ?? '', rows.filter((n) => n.enabled)), device: x.device?.label ?? null, platform: x.device?.platform ?? null, mac: x.device?.macAddress ?? null, ip: x.ip, lastSeenAt: x.lastSeenAt })),
     networks: rows.map((r) => ({ id: r.id, cidr: r.cidr, label: r.label, kind: r.kind, enabled: r.enabled })), yourIp: req.clientIp, hostname: new URL(env.APP_ORIGIN).hostname, serverAddress: env.SERVER_ADDRESS || null, machine: os.hostname(),
     trustedProxies: env.TRUSTED_PROXIES.split(',').filter(Boolean).length, attempts: attempts.map((a) => ({ id: a.id, ip: a.ip, at: a.createdAt })), history: history.map((h) => ({ id: h.id, action: h.action, actor: h.actorLabel, at: h.createdAt, detail: h.detail })),
   };
