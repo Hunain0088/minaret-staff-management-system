@@ -17,10 +17,23 @@ describe('signing in with a name', () => {
   it('does not guess between two people with the same name', async () => { const x = await makeEmployee('MES-0110', { name: 'Same Name' }); await makeEmployee('MES-0111', { name: 'Same Name' }); expect(err(await new Phone().login('Same Name', x.temp))).toBe('INVALID_CREDENTIALS'); expect((await at('192.168.10.110', '3C:5A:B4:00:01:10').login('MES-0110', x.temp)).body.data.stage).toBe('DEVICE_REQUEST'); });
 });
 describe('one computer, one account', () => {
-  it('tells the administrator that the computer already has an account, who then decides', async () => {
-    const c = await makeEmployee('MES-0102'), p = at('192.168.10.150', '3C:5A:B4:00:00:01'); await p.login(c.code, c.temp); expect((await p.post('/auth/device/request', { label: 'Office laptop' })).status).toBe(200); const d = await pending(c.userId);
-    expect((await admin1.phone.get('/devices')).body.data.find((x: any) => x.id === d.id).sameMac).toEqual(['Ayesha Malik']); expect(await db.notification.findFirst({ where: { title: 'New login detected', body: { contains: 'already belongs to Ayesha Malik' } } })).toBeTruthy();
-    expect((await admin1.phone.post(`/devices/${d.id}/decision`, { approve: false, reason: 'Use your own' })).status).toBe(200); expect(err(await p.session())).toBe('DEVICE_REJECTED'); expect((await a.phone.signIn(a)).body.data.stage).toBe('FULL');
+  it('refuses a second account at once, also in both directions, and asks nobody', async () => {
+    const c = await makeEmployee('MES-0102'), p = at('192.168.10.150', '3C:5A:B4:00:00:01'), r = await p.login(c.code, c.temp); expect([r.status, err(r)]).toEqual([403, 'DEVICE_TAKEN']); expect(JSON.stringify(r.body)).not.toContain('Ayesha');
+    expect(await db.device.count({ where: { userId: c.userId } })).toBe(0); expect(await db.securityEvent.findFirst({ where: { type: 'UNAUTHORIZED_DEVICE_ATTEMPT', userId: c.userId, detail: { path: ['deviceOf'], equals: 'MES-0100' } } })).toBeTruthy();
+    // A wrong password says nothing about the device.
+    expect(err(await p.login(c.code, 'wrong-password-x'))).toBe('INVALID_CREDENTIALS');
+    // On the own phone it works, and then that phone refuses the first person.
+    const own = at('192.168.10.151', '3C:5A:B4:00:01:51'), e = await enroll(c, approve, own); expect(err(await own.login(a.code, a.password))).toBe('DEVICE_TAKEN'); expect((await own.signIn(e)).body.data.stage).toBe('FULL'); expect((await a.phone.signIn(a)).body.data.stage).toBe('FULL');
+  });
+  it('lets only the first of two people open a device on which both had asked', async () => {
+    const x = await makeEmployee('MES-0153'), y = await makeEmployee('MES-0154'), one = at('192.168.10.152', '3C:5A:B4:00:01:52'), two = at('192.168.10.152', '3C:5A:B4:00:01:52');
+    for (const [p, w] of [[one, x], [two, y]] as const) { expect((await p.login(w.code, w.temp)).body.data.stage).toBe('DEVICE_REQUEST'); await p.post('/auth/device/request', { label: 'Shared laptop' }); await approve((await pending(w.userId)).id); await p.session(); }
+    const open = async (p: Phone) => { const o = await p.post('/auth/device/enroll/options'); return p.post('/auth/device/enroll/verify', p.create(o.body.data)); };
+    expect((await open(one)).body.data.stage).toBe('FULL'); expect(err(await open(two))).toBe('DEVICE_TAKEN');
+  });
+  it('is free again when the device was revoked for the first person', async () => {
+    const d = await db.device.findFirstOrThrow({ where: { user: { employee: { employeeCode: 'MES-0153' } }, status: 'ACTIVE' } }); expect((await admin1.phone.post(`/devices/${d.id}/revoke`, { reason: 'Given to somebody else' })).status).toBe(200);
+    const z = await makeEmployee('MES-0155'); expect((await at('192.168.10.152', '3C:5A:B4:00:01:52').login(z.code, z.temp)).body.data.stage).toBe('DEVICE_REQUEST');
   });
 });
 describe('signing in on a new device', () => {
@@ -105,10 +118,10 @@ describe('the registered phone opens the portal by itself', () => {
   /** The browser was closed: the session cookie is gone, the secret and the key stay. */
   const closed = (p: Phone) => { for (const k of [...p.cookies.keys()]) if (k.includes('session')) p.cookies.delete(k); };
   let t: Person;
-  beforeAll(async () => { t = await enroll(await makeEmployee('MES-0500'), approve); });
+  beforeAll(async () => { t = await enroll(await makeEmployee('MES-0500'), approve, at('192.168.10.200', '3C:5A:B4:00:02:00')); });
   it('without the password, but never without its key', async () => {
     closed(t.phone); expect(await auto(t.phone)).toBe(true); expect(err(await t.phone.get('/employees/me'))).toBe('WRONG_STAGE'); expect((await t.phone.verifyDevice()).body.data.stage).toBe('FULL'); expect((await t.phone.get('/employees/me')).body.data.employeeCode).toBe('MES-0500');
-    const copy = new Phone(); copy.cookies = new Map(t.phone.cookies); closed(copy); expect(await auto(copy)).toBe(true); expect((await copy.verifyDevice()).status).toBe(403); expect(err(await copy.get('/employees/me'))).toBe('WRONG_STAGE');
+    const copy = new Phone(); copy.ip = t.phone.ip; copy.cookies = new Map(t.phone.cookies); closed(copy); expect(await auto(copy)).toBe(true); expect((await copy.verifyDevice()).status).toBe(403); expect(err(await copy.get('/employees/me'))).toBe('WRONG_STAGE');
     // No key: it cannot even ask for a new registration without the password.
     expect(err(await copy.post('/auth/device/new'))).toBe('SESSION_REQUIRED'); expect(await auto(copy)).toBe(false); await t.phone.signIn(t);
   });
@@ -122,6 +135,8 @@ describe('the registered phone opens the portal by itself', () => {
   it('only phones of employees, with one account', async () => {
     const d = await db.device.findFirstOrThrow({ where: { userId: t.userId, status: 'ACTIVE' } }); await db.device.update({ where: { id: d.id }, data: { platform: 'Windows / Chrome' } }); expect(await auto(t.phone)).toBe(false); await db.device.update({ where: { id: d.id }, data: { platform: d.platform } });
     closed(admin1.phone); expect(await auto(admin1.phone)).toBe(false); await admin1.phone.signIn(admin1); expect(await auto(new Phone())).toBe(false);
+    // A shared device, where the school turned the rule off.
+    await db.systemSetting.update({ where: { key: 'security' }, data: { value: { oneAccountPerDevice: false } } }); clearSettingsCache();
     const two = await enroll(await makeEmployee('MES-0501'), approve, t.phone); closed(t.phone); expect(two.code).toBe('MES-0501'); expect(await auto(t.phone)).toBe(false);
   });
 });

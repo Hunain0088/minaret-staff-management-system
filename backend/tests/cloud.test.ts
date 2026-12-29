@@ -49,6 +49,11 @@ describe('portal on the internet', () => {
     (t.phone as Visitor).from = '39.40.9.9'; expect((await t.phone.signIn(t)).body.data.stage).toBe('FULL');
     const copy = new Visitor(); copy.cookies = new Map([...t.phone.cookies].filter(([k]) => k.includes('device'))); await copy.login('MES-0100', 'Blue-Kite-77-Sky'); expect((await copy.verifyDevice()).status).toBe(403);
   });
+  it('refuses another account in the same browser, but not other people behind the same internet address', async () => {
+    const mk = async (code: string, fullName: string) => { await main.phone.post('/auth/reauth', { password: PW }); const r = await main.phone.post('/employees', { employeeCode: code, fullName, category: 'TEACHER', employmentType: 'PERMANENT', joiningDate: '2026-01-05', password: 'Blue-Kite-77-Sky' }); expect(r.status).toBe(200); };
+    await mk('MES-0101', 'Bilal Ahmed'); const same = new Visitor('39.40.9.9'); same.cookies = new Map([...t.phone.cookies].filter(([k]) => k.includes('device'))); expect(err(await same.login('MES-0101', 'Blue-Kite-77-Sky'))).toBe('DEVICE_TAKEN');
+    expect((await new Visitor('39.40.9.9').login('MES-0101', 'Blue-Kite-77-Sky')).body.data.stage).toBe('DEVICE_REQUEST');
+  });
   it('lets the registered device in while strangers keep the account locked', async () => {
     const s = new Visitor('5.6.7.8'); for (let i = 0; i < 6; i++) await s.login('MES-0100', 'wrong-guess-here'); expect(err(await s.login('MES-0100', 'Blue-Kite-77-Sky'))).toBe('ACCOUNT_LOCKED'); expect((await t.phone.signIn(t)).body.data.stage).toBe('FULL');
   });

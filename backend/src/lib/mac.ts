@@ -56,8 +56,8 @@ export async function macOf(ip: string): Promise<string | null> {
 export async function takenBy(userId: string, address: { mac: string | null; ip: string }, tokens: string[] = []) {
   if (!(await getSettings()).security.oneAccountPerDevice) return null;
   // A whole school shares one internet address, so there the browser itself tells: it still holds the secret of the other account.
-  if (isCloud()) return tokens.length ? db.device.findFirst({ where: { userId: { not: userId }, status: { in: ['APPROVED', 'ACTIVE'] }, tokenHash: { in: tokens } }, include: { user: { include: { employee: true } } } }) : null;
-  return db.device.findFirst({ where: { userId: { not: userId }, status: { in: ['APPROVED', 'ACTIVE'] }, ...(address.mac ? { macAddress: address.mac } : { ipAddress: address.ip }) }, include: { user: { include: { employee: true } } } });
+  if (isCloud()) return tokens.length ? db.device.findFirst({ where: { userId: { not: userId }, status: 'ACTIVE', tokenHash: { in: tokens } }, include: { user: { include: { employee: true } } } }) : null;
+  return db.device.findFirst({ where: { userId: { not: userId }, status: 'ACTIVE', ...(address.mac ? { macAddress: address.mac } : { ipAddress: address.ip }) }, include: { user: { include: { employee: true } } } });
 }
 /** The address a device had until now goes to its history, so that it can still be looked up later. */
 export async function keepAddress(tx: Tx, d: Pick<Device, 'id' | 'macAddress' | 'ipAddress' | 'addressSetAt'>, decidedById?: string) {

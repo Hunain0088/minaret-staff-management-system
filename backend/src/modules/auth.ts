@@ -53,6 +53,14 @@ async function nextStage(req: Request, user: User): Promise<{ stage: SessionStag
   if (!here) return { stage: 'DEVICE_REQUEST', device: null };
   return { stage: here.status === 'ACTIVE' ? 'DEVICE_VERIFY' : here.status === 'APPROVED' ? 'DEVICE_ENROLL' : 'DEVICE_PENDING', device: here };
 }
+/** One computer or phone, one account: a device that already works for somebody cannot open or register another account. Asked only after the right password. */
+async function refuseTaken(req: Request, who: { userId: string; employeeCode: string }, mac?: string | null) {
+  const taken = await takenBy(who.userId, { mac: mac === undefined ? await macOf(req.clientIp) : mac, ip: req.clientIp }, deviceTokens(req).map(sha256));
+  if (!taken) return;
+  await security(req, 'UNAUTHORIZED_DEVICE_ATTEMPT', { result: 'BLOCKED', severity: 'WARNING', userId: who.userId, identifier: who.employeeCode, detail: { cause: 'The device already belongs to another account', deviceOf: taken.user.employee?.employeeCode } });
+  if (once(`taken:${who.userId}`, 10 * 60_000)) await notify(who.userId, { type: 'UNAUTHORIZED_ACCESS', title: 'Sign-in refused', body: 'Your password was used on a device that belongs to somebody else. It was refused. Change your password if this was not you.', link: '/me/profile' });
+  throw new AppError(403, 'DEVICE_TAKEN', 'This device is registered for another account. Sign in on your own phone or computer.');
+}
 /** The registered device, but with a new network address: an administrator approves or rejects it. Until then the old address stays valid. */
 async function askForAddress(req: Request, d: Device, mac: string, who: { userId: string; employeeCode: string; fullName: string; departmentId: string | null }) {
   const same = d.newState === 'PENDING' && d.newMac === mac && d.newIp === req.clientIp && d.newCode;
@@ -215,6 +223,7 @@ auth.post('/login', loginLimiter, route(async (req, res) => {
     throw new AppError(403, 'ACCOUNT_INACTIVE', 'This account is not active. Contact administration.');
   }
   let { stage, device } = await nextStage(req, user);
+  if (stage !== 'DEVICE_VERIFY') await refuseTaken(req, emp);
   if (stage === 'DEVICE_VERIFY') {
     const { mac, changed } = await addressChanged(req, device!);
     if (changed) { await askForAddress(req, device!, mac!, emp); stage = 'DEVICE_PENDING'; }
@@ -347,7 +356,7 @@ auth.post('/device/request', requireStage('DEVICE_REQUEST'), route(async (req, r
   const { user, employee, session } = req.auth!;
   const b = body(req, z.object({ label: z.string().trim().min(2, 'Name this device').max(60), platform: z.string().trim().max(120).default('Unknown') }));
   const token = randomToken(), mac = await macOf(req.clientIp);
-  const taken = await takenBy(user.id, { mac, ip: req.clientIp }, deviceTokens(req).map(sha256));
+  await refuseTaken(req, { userId: user.id, employeeCode: employee.employeeCode }, mac);
   if (!mac && (await getSettings()).security.addressCheck !== 'OFF') throw new AppError(403, 'ADDRESS_UNREADABLE', 'The server could not read the Wi-Fi address of this device, so it cannot be registered. Tell administration.');
   const device = await db.$transaction(async (tx) => {
     await lock(tx, `user:${user.id}`);
@@ -361,8 +370,8 @@ auth.post('/device/request', requireStage('DEVICE_REQUEST'), route(async (req, r
       userId: user.id, label: b.label, platform: b.platform, tokenHash: sha256(token), createdAt: now(), macAddress: mac, ipAddress: req.clientIp, addressSetAt: mac ? now() : null,
       request: { create: { type: previous ? 'REPLACEMENT' : 'INITIAL', verificationCode: verificationCode(), requestIp: req.clientIp, createdAt: now() } },
     } });
-    await security(req, 'DEVICE_REGISTRATION_REQUESTED', { detail: { deviceId: d.id, type: previous ? 'REPLACEMENT' : 'INITIAL', ...(taken ? { alsoUsedBy: taken.user.employee?.employeeCode } : {}) } }, tx);
-    await notifyAdmins('devices.manage', { type: 'DEVICE_REQUEST', title: 'New login detected', body: `${employee.fullName} (${employee.employeeCode}) wants to sign in on "${b.label}", address ${req.clientIp}. ${taken ? `This device already belongs to ${taken.user.employee?.fullName}.` : ends ? 'If you approve, the old device is signed out.' : previous ? 'The other device keeps working.' : 'This is the first device.'}`, link: '/admin/device-requests' }, employee.departmentId, user.id, tx);
+    await security(req, 'DEVICE_REGISTRATION_REQUESTED', { detail: { deviceId: d.id, type: previous ? 'REPLACEMENT' : 'INITIAL' } }, tx);
+    await notifyAdmins('devices.manage', { type: 'DEVICE_REQUEST', title: 'New login detected', body: `${employee.fullName} (${employee.employeeCode}) wants to sign in on "${b.label}", address ${req.clientIp}. ${ends ? 'If you approve, the old device is signed out.' : previous ? 'The other device keeps working.' : 'This is the first device.'}`, link: '/admin/device-requests' }, employee.departmentId, user.id, tx);
     // The very first Super Administrator, or one recovered by the owner of the server: nobody else could approve.
     if (user.roleKey === SUPER && (await tx.systemSetting.findUnique({ where: { key: SETUP } }))?.value === user.id) {
       await approveDevice(tx, req, d);
@@ -401,6 +410,8 @@ auth.post('/device/enroll/verify', requireStage('DEVICE_ENROLL'), route(async (r
   const { user, session } = req.auth!;
   const { stage, device } = await nextStage(req, user);
   if (stage !== 'DEVICE_ENROLL' || !device) throw unauthorizedDevice();
+  // Two accounts may have asked on one device before either was approved. The first one to open it keeps it.
+  await refuseTaken(req, { userId: user.id, employeeCode: req.auth!.employee.employeeCode });
   const expectedChallenge = await takeChallenge(session.id, 'ENROLL');
   const spki = newKey(req, req.body, 'ENROLL', expectedChallenge);
   if (!spki) throw bad('This device could not be verified. Try again.');
