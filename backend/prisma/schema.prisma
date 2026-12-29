@@ -264,6 +264,7 @@ model Employee {
   photo            EmployeePhoto?
   shiftAssignments ShiftAssignment[]
   attendance       AttendanceRecord[]
+  deletedDays      DeletedAttendance[]
   corrections      AttendanceCorrectionRequest[]
   leaveBalances    LeaveBalance[]
   leaveRequests    LeaveRequest[]
@@ -535,6 +536,22 @@ model AttendanceEvent {
 
   @@index([recordId])
   @@index([occurredAt])
+}
+
+/// Copy of a day that a Super Administrator deleted. Written only by the database function msms_delete_attendance; append-only.
+model DeletedAttendance {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeId  String   @db.Uuid
+  date        DateTime @db.Date
+  record      Json
+  events      Json
+  reason      String
+  deletedById String   @db.Uuid
+  deletedAt   DateTime @db.Timestamptz(3)
+  employee    Employee @relation(fields: [employeeId], references: [id])
+
+  @@index([employeeId, date])
+  @@index([date])
 }
 
 model AttendanceCorrectionRequest {

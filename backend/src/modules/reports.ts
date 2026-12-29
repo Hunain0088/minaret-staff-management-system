@@ -115,7 +115,7 @@ dashboard.get('/admin', can('attendance.view'), route(async (req) => {
     return d;
   });
   days.push({ date: today, attended: board.filter(attended).length, late: board.filter((b) => b.lateMinutes).length, absent: count('ABSENT'), leave: count('ON_LEAVE') });
-  const departments = group(board.filter((b) => !['HOLIDAY', 'WEEKLY_OFF', 'UNASSIGNED'].includes(b.status)), (b) => b.department ?? 'No department').map(([name, l]) => ({ name, expected: l.length, attended: l.filter(attended).length })).sort((x, y) => x.name.localeCompare(y.name));
+  const departments = group(board.filter((b) => !['HOLIDAY', 'WEEKLY_OFF', 'UNASSIGNED', 'DELETED'].includes(b.status)), (b) => b.department ?? 'No department').map(([name, l]) => ({ name, expected: l.length, attended: l.filter(attended).length })).sort((x, y) => x.name.localeCompare(y.name));
   const system = isSuper ? await (async () => {
     const since = localInstant(today, '00:00'), blocked = { createdAt: { gte: since }, type: { in: ['UNAUTHORIZED_DEVICE_ATTEMPT', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_NETWORK_ATTEMPT'] } };
     const [pendingDevices, unauthorized, sessions, networks, supers, alerts, activity, unassigned, logo] = await Promise.all([

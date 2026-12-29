@@ -126,6 +126,11 @@ export async function mark(e: Emp, action: 'CHECK_IN' | 'CHECK_OUT', ctx: { user
 
 const STATUS_FOR: Record<string, AttendanceStatus> = { WORKING: 'ABSENT', ON_LEAVE: 'ON_LEAVE', HOLIDAY: 'HOLIDAY', WEEKLY_OFF: 'WEEKLY_OFF' };
 
+/** Days a Super Administrator deleted: the last time for each person. */
+const clearedDays = async (date: string) => new Map((await db.deletedAttendance.findMany({ where: { date: toDbDate(date) }, select: { employeeId: true, deletedAt: true }, orderBy: { deletedAt: 'asc' } })).map((x) => [x.employeeId, x.deletedAt]));
+/** Deleted after the day was over: it stays empty. Deleted while the day was still running: the person can check in again, and the day ends as usual. */
+const staysEmpty = (deletedAt: Date | undefined, closes: Date | null) => !!deletedAt && (!closes || deletedAt > closes);
+
 /** Closes finished days: absent, leave, holiday, weekly off and missing check-out. Safe to run repeatedly and after downtime. */
 export async function finalizeAttendance() {
   const t = now(), today = localDate(t);
@@ -138,6 +143,7 @@ export async function finalizeAttendance() {
   for (const date of dateRange(start, today)) {
     let dayDone = date < today;
     const existing = new Map((await db.attendanceRecord.findMany({ where: { date: toDbDate(date) } })).map((r) => [r.employeeId, r]));
+    const cleared = await clearedDays(date);
     for (const e of employees) {
       if (fromDbDate(e.joiningDate) > date) continue;
       const rec = existing.get(e.id);
@@ -147,6 +153,7 @@ export async function finalizeAttendance() {
       const offDay = plan.kind === 'HOLIDAY' || plan.kind === 'WEEKLY_OFF';
       const over = offDay || !closes ? date < today : t > closes;
       if (!over) { dayDone = false; continue; }
+      if (!rec && staysEmpty(cleared.get(e.id), offDay ? null : closes)) continue;
       changed += await db.$transaction(async (tx) => {
         await lock(tx, `attendance:${e.id}`);
         const cur = await tx.attendanceRecord.findUnique({ where: { employeeId_date: { employeeId: e.id, date: toDbDate(date) } } });
@@ -193,18 +200,19 @@ export async function reclassifyAbsences(tx: Tx, where: Prisma.AttendanceRecordW
   return rows.length;
 }
 
-export type LiveStatus = AttendanceStatus | 'NOT_YET' | 'UNASSIGNED';
+export type LiveStatus = AttendanceStatus | 'NOT_YET' | 'UNASSIGNED' | 'DELETED';
 /** Everyone's status for a date, including people who have not checked in yet. */
 export async function dayBoard(date: string, where: Prisma.EmployeeWhereInput) {
   const t = now();
-  const [employees, plan] = await Promise.all([
+  const [employees, plan, cleared] = await Promise.all([
     db.employee.findMany({ where: { AND: [where, { attendanceExempt: false, user: { status: 'ACTIVE' }, joiningDate: { lte: toDbDate(date) } }] }, include: { department: true, designation: true, attendance: { where: { date: toDbDate(date) } } }, orderBy: { fullName: 'asc' } }),
-    loadSchedule(date, date),
+    loadSchedule(date, date), clearedDays(date),
   ]);
   return employees.map((e) => {
     const p = plan(e, date), r = e.attendance[0] ?? null;
     let status: LiveStatus;
     if (r) status = r.status;
+    else if (staysEmpty(cleared.get(e.id), p.kind === 'WORKING' ? shiftWindow(date, p.shift!).closes : null)) status = 'DELETED';
     else if (p.kind === 'WORKING') status = t < new Date(shiftWindow(date, p.shift!).start.getTime() + p.shift!.graceMinutes * 60_000) ? 'NOT_YET' : 'ABSENT';
     else status = p.kind === 'UNASSIGNED' ? 'UNASSIGNED' : p.kind;
     const s = (r?.shiftSnapshot as ShiftSnapshot | null) ?? p.shift;

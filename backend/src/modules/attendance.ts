@@ -1,6 +1,6 @@
 import { sendTable } from '../lib/export.js';
 import { checkAddress } from '../lib/mac.js';
-import { Router, type Request } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { db, isConflict, lock, type Tx } from '../db.js';
 import type { AttendanceStatus, Employee } from '../generated/prisma/client.js';
@@ -11,8 +11,9 @@ import { addEvent, compute, currentState, dayBoard, mark, snapshot } from '../li
 import { addDays, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { AppError, bad, conflict, forbidden, notFound } from '../lib/errors.js';
 import { redact } from '../lib/audit.js';
+import { SUPER } from '../lib/permissions.js';
 import { loadSchedule, shiftWindow, type ShiftSnapshot } from '../lib/schedule.js';
-import { body, can, id, inScope, once, query, requireUser, route, scopedEmployee, uuid, zDate, zReason, zTime } from '../middleware/http.js';
+import { body, can, id, inScope, once, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, zTime } from '../middleware/http.js';
 import { assertionOptions, verifyAssertion, zProof } from './auth.js';
 
 export const attendance = Router();
@@ -122,9 +123,38 @@ attendance.get('/records/:id', route(async (req) => {
   ]);
   const dev = (i: string | null) => devices.find((d) => d.id === i)?.label ?? null;
   return {
-    ...recordView(r), employeeCode: r.employee.employeeCode, fullName: r.employee.fullName, checkInIp: r.checkInIp, checkOutIp: r.checkOutIp, checkInDevice: dev(r.checkInDeviceId), checkOutDevice: dev(r.checkOutDeviceId),
+    ...recordView(r), employeeId: r.employeeId, employeeCode: r.employee.employeeCode, fullName: r.employee.fullName, checkInIp: r.checkInIp, checkOutIp: r.checkOutIp, checkInDevice: dev(r.checkInDeviceId), checkOutDevice: dev(r.checkOutDeviceId),
     events: r.events.map((e) => ({ id: e.id, type: e.type, occurredAt: e.occurredAt, reason: e.reason, previous: e.previous, current: e.current, actor: actors.find((x) => x.userId === e.actorUserId)?.fullName ?? (e.actorUserId ? 'Unknown' : 'System') })),
   };
+}));
+
+// ---- Deleting a day ---------------------------------------------------------
+const superOnly: RequestHandler = (req, _res, next) => { if (req.auth!.user.roleKey !== SUPER || req.auth!.viewer) throw forbidden('Only a Super Administrator can delete attendance.'); next(); };
+/** Empties one recorded day. The database keeps a full copy with who, when and why; the application itself has no right to remove attendance. */
+attendance.post('/records/:id/delete', superOnly, requireReauth, route(async (req) => {
+  const { reason } = body(req, z.object({ reason: zReason })), a = req.auth!;
+  const r = await db.attendanceRecord.findUnique({ where: { id: id(req) }, include: { employee: true } });
+  if (!r) throw notFound('Attendance record');
+  const date = fromDbDate(r.date), e = r.employee;
+  if (e.id === a.employee.id) throw forbidden('You cannot delete your own attendance.', 'SELF_APPROVAL');
+  if (date < addDays(localDate(), -90)) throw bad('Only the last 90 days can be deleted.');
+  if (!r.checkInAt && ['ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'].includes(r.status)) throw bad('This day comes from a leave, a holiday or a weekly off. Change it there.');
+  await db.$transaction(async (tx) => {
+    await lock(tx, `attendance:${e.id}`);
+    const cur = await tx.attendanceRecord.findUnique({ where: { id: r.id } }); if (!cur) throw conflict('This day was already deleted.');
+    const [{ made }] = await tx.$queryRaw<{ made: string | null }[]>`SELECT msms_delete_attendance(${r.id}::uuid, ${a.user.id}::uuid, ${reason}, ${now()}::timestamptz)::text AS made`;
+    if (!made) throw conflict('This day was already deleted.');
+    await tx.attendanceCorrectionRequest.updateMany({ where: { employeeId: e.id, date: r.date, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+    await audit(req, { action: 'ATTENDANCE_DELETED', entity: 'DeletedAttendance', entityId: made, reason, detail: { employee: e.employeeCode, date, previousRecord: redact(snapshot(cur)) } }, tx);
+    await notify(e.userId, { type: 'CORRECTION_DECISION', title: 'Attendance deleted', body: `Your attendance for ${formatIsoDate(date)} was deleted by administration: ${reason}`, link: '/me/attendance' }, tx);
+  });
+}));
+attendance.get('/deleted', superOnly, route(async () => {
+  const rows = await db.deletedAttendance.findMany({ include: { employee: { include: { department: true } } }, orderBy: { deletedAt: 'desc' }, take: 500 });
+  const who = new Map((await db.employee.findMany({ where: { userId: { in: [...new Set(rows.map((r) => r.deletedById))] } }, select: { userId: true, fullName: true } })).map((x) => [x.userId, x.fullName]));
+  // The database writes times in its own form; everywhere else they end in Z.
+  const iso = (x: string | null) => (x ? new Date(x).toISOString() : null);
+  return rows.map((d) => { const r = d.record as { checkInAt: string | null; checkOutAt: string | null; status: string }; return { id: d.id, date: fromDbDate(d.date), employeeId: d.employeeId, employeeCode: d.employee.employeeCode, fullName: d.employee.fullName, department: d.employee.department?.name ?? null, checkInAt: iso(r.checkInAt), checkOutAt: iso(r.checkOutAt), recordStatus: r.status, reason: d.reason, deletedAt: d.deletedAt, deletedBy: who.get(d.deletedById) ?? 'Unknown' }; });
 }));
 
 // ---- Corrections ------------------------------------------------------------
