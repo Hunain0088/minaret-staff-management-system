@@ -91,7 +91,8 @@ describe('sessions', () => {
     expect(await db.session.count({ where: { userId: teacher.userId, stage: 'FULL', revokedAt: null } })).toBe(1);
     const stale = new Phone(); stale.cookies = old;
     expect(err(await stale.get('/employees/me'))).toBe('SESSION_REVOKED');
-    await expect(db.session.create({ data: { tokenHash: 'x', userId: teacher.userId, stage: 'FULL', csrfToken: 'x', ip: 'x', expiresAt: new Date(Date.now() + 1e6) } })).rejects.toThrow();
+    const { deviceId } = await db.session.findFirstOrThrow({ where: { userId: teacher.userId, stage: 'FULL', revokedAt: null } });
+    await expect(db.session.create({ data: { tokenHash: 'x', userId: teacher.userId, deviceId, stage: 'FULL', csrfToken: 'x', ip: 'x', expiresAt: new Date(Date.now() + 1e6) } })).rejects.toThrow();
   });
   it('checks CSRF token and origin', async () => {
     const p = teacher.phone, good = p.csrf;

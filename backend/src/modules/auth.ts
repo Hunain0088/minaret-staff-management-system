@@ -15,7 +15,7 @@ import { checkPasswordRules, storedPassword } from '../lib/passwords.js';
 import { isAuthorizedIp } from '../lib/net.js';
 import { getSettings } from '../lib/settings.js';
 import { body, checkCsrf, clearSessionCookie, deviceTokens, EXPIRED, loadAuth, once, requireStage, siteOrigin, requireUser, route, SESSION_COOKIE, setCookie, setDeviceCookie } from '../middleware/http.js';
-import { approveDevice } from './devices.js';
+import { approveDevice, replacedBy } from './devices.js';
 import type { Session, User, Device, SessionStage } from '../generated/prisma/client.js';
 
 const NO_NEW = { newMac: null, newIp: null, newCode: null, newAt: null, newState: null } as const;
@@ -80,7 +80,9 @@ async function elevate(req: Request, res: Response, deviceId: string) {
   const cfg = (await getSettings()).security, a = req.auth!;
   return db.$transaction(async (tx) => {
     await lock(tx, `user:${a.user.id}`);
-    await tx.session.updateMany({ where: { userId: a.user.id, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Signed in again. Only one session can be active.' } });
+    // The other device of a Super Administrator stays signed in.
+    const other = a.user.roleKey === SUPER ? (await tx.device.findMany({ where: { userId: a.user.id, status: 'ACTIVE', id: { not: deviceId } }, select: { id: true } })).map((d) => d.id) : [];
+    await tx.session.updateMany({ where: { userId: a.user.id, revokedAt: null, ...(other.length ? { OR: [{ deviceId: null }, { deviceId: { notIn: other } }, { stage: { not: 'FULL' } }] } : {}) }, data: { revokedAt: now(), revokedReason: 'Signed in again. Only one session can be active.' } });
     const s = await createSession(tx, req, res, { userId: a.user.id, stage: 'FULL', deviceId, minutes: cfg.sessionHours * 60 });
     const byDevice = a.session.byDevice;
     // Signed in with the authenticator set up: from now on every new device needs an approval.
@@ -164,7 +166,7 @@ export async function verifyAssertion(req: Request, deviceId: string, purpose: s
 async function describe(req: Request) {
   const a = req.auth!, cfg = await getSettings();
   const device = a.session.deviceId ? await db.device.findUnique({ where: { id: a.session.deviceId }, include: { request: true } }) : null;
-  const full = a.session.stage === 'FULL', replaces = a.session.stage === 'DEVICE_REQUEST' ? await db.device.findFirst({ where: { userId: a.user.id, status: 'ACTIVE' }, select: { label: true } }) : null;
+  const full = a.session.stage === 'FULL', replaces = a.session.stage === 'DEVICE_REQUEST' ? replacedBy(await db.device.findMany({ where: { userId: a.user.id, status: 'ACTIVE' } }), { platform: '' }, a.user.roleKey) : null;
   return {
     stage: a.session.stage, csrfToken: a.session.csrfToken, serverTime: now(), idleMinutes: cfg.security.idleMinutes,
     minPasswordLength: cfg.security.minPasswordLength,
@@ -354,12 +356,13 @@ auth.post('/device/request', requireStage('DEVICE_REQUEST'), route(async (req, r
     await tx.device.updateMany({ where: { id: { in: stale } }, data: { status: 'REVOKED', revokedAt: now(), revokedReason: 'A newer request was sent' } });
     await tx.deviceRegistrationRequest.updateMany({ where: { deviceId: { in: stale }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
     const previous = await tx.device.count({ where: { userId: user.id, enrolledAt: { not: null } } });
+    const ends = replacedBy(await tx.device.findMany({ where: { userId: user.id, status: 'ACTIVE' } }), b, user.roleKey);
     const d = await tx.device.create({ data: {
       userId: user.id, label: b.label, platform: b.platform, tokenHash: sha256(token), createdAt: now(), macAddress: mac, ipAddress: req.clientIp, addressSetAt: mac ? now() : null,
       request: { create: { type: previous ? 'REPLACEMENT' : 'INITIAL', verificationCode: verificationCode(), requestIp: req.clientIp, createdAt: now() } },
     } });
     await security(req, 'DEVICE_REGISTRATION_REQUESTED', { detail: { deviceId: d.id, type: previous ? 'REPLACEMENT' : 'INITIAL', ...(taken ? { alsoUsedBy: taken.user.employee?.employeeCode } : {}) } }, tx);
-    await notifyAdmins('devices.manage', { type: 'DEVICE_REQUEST', title: 'New login detected', body: `${employee.fullName} (${employee.employeeCode}) wants to sign in on "${b.label}", address ${req.clientIp}. ${taken ? `This device already belongs to ${taken.user.employee?.fullName}.` : previous ? 'If you approve, the old device is signed out.' : 'This is the first device.'}`, link: '/admin/device-requests' }, employee.departmentId, user.id, tx);
+    await notifyAdmins('devices.manage', { type: 'DEVICE_REQUEST', title: 'New login detected', body: `${employee.fullName} (${employee.employeeCode}) wants to sign in on "${b.label}", address ${req.clientIp}. ${taken ? `This device already belongs to ${taken.user.employee?.fullName}.` : ends ? 'If you approve, the old device is signed out.' : previous ? 'The other device keeps working.' : 'This is the first device.'}`, link: '/admin/device-requests' }, employee.departmentId, user.id, tx);
     // The very first Super Administrator, or one recovered by the owner of the server: nobody else could approve.
     if (user.roleKey === SUPER && (await tx.systemSetting.findUnique({ where: { key: SETUP } }))?.value === user.id) {
       await approveDevice(tx, req, d);

@@ -152,11 +152,11 @@ export const can = (...keys: string[]): RequestHandler => async (req, _res, next
 };
 
 /** Dangerous actions need the password (and authenticator code, for Super Administrators) entered in the last 5 minutes. */
-export const requireReauth: RequestHandler = (req, _res, next) => {
+export function checkReauth(req: Request) {
   const at = req.auth!.session.reauthAt;
   if (!at || now().getTime() - at.getTime() > 5 * 60_000) throw forbidden('Confirm your identity to continue.', 'REAUTH_REQUIRED');
-  next();
-};
+}
+export const requireReauth: RequestHandler = (req, _res, next) => { checkReauth(req); next(); };
 
 export const route = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
   const data = await fn(req, res);

@@ -305,6 +305,7 @@ employees.post('/:id/super-admin', requireReauth, route(async (req) => {
     // The readable copy of the password is never kept for a Super Administrator. The authenticator is set up anew each time.
     await tx.user.update({ where: { id: e.userId }, data: { roleKey: grant ? SUPER : 'EMPLOYEE', superAdminSlot: grant ? await freePlace(tx) : null, allDepartments: false, ...(grant ? { passwordEnc: null } : {}), mfaSecretEnc: null, mfaEnabledAt: null, mfaLastCounter: null } });
     await tx.device.updateMany({ where: { userId: e.userId }, data: { mfaVerifiedAt: null, passwordAt: null } });
+    if (!grant) for (const d of await tx.device.findMany({ where: { userId: e.userId, second: true, status: { in: ['APPROVED', 'ACTIVE'] } } })) await revokeDevice(tx, req, d, 'Only a Super Administrator may use a second device');
     await tx.session.updateMany({ where: { userId: e.userId, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Your access level was changed. Please sign in again.' } });
     await security(req, grant ? 'SUPER_ADMIN_ADDED' : 'SUPER_ADMIN_REMOVED', { severity: 'CRITICAL', userId: e.userId, identifier: e.employeeCode, detail: { by: req.auth!.employee.employeeCode } }, tx);
     await audit(req, { action: grant ? 'SUPER_ADMIN_ADDED' : 'SUPER_ADMIN_REMOVED', entity: 'Employee', entityId: e.id, reason, detail: { employeeCode: e.employeeCode } }, tx);

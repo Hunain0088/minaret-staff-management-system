@@ -3,7 +3,7 @@
 ## Layers
 
 1. **Network.** The server's firewall accepts web traffic only from the staff network. The application checks the address again on every request.
-2. **Person.** Password (Argon2id), lock after 5 failures, one active session, sign-out after 30 minutes without activity. Super Administrators also enter an authenticator code, once on each new device.
+2. **Person.** Password (Argon2id), lock after 5 failures, one active session (a Super Administrator may use two approved devices, one session on each), sign-out after 30 minutes without activity. Super Administrators also enter an authenticator code, once on each new device.
 3. **Device.** A private key made and kept by the approved browser signs a one-time challenge at every sign-in **and** every check-in and check-out. The key cannot be read or copied out of the browser. Nobody is asked for a fingerprint or PIN; see the next section.
 4. **Time.** Only the server's clock is used.
 5. **Database.** Rules in the database itself prevent a second device, a second session, a third Super Administrator, double attendance and overlapping leave. Logs cannot be edited.

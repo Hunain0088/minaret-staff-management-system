@@ -100,7 +100,7 @@ function platform() {
 }
 function DeviceRequest() {
   const { refresh, session } = useSession(), old = session!.replaces, [label, setL] = useState(() => `My ${/iPhone/.test(navigator.userAgent) ? 'iPhone' : /Mobi|Android/.test(navigator.userAgent) ? 'phone' : 'computer'}`);
-  return <><Progress at={1} /><Head title={old ? 'New device' : 'Set up this device'}>{old ? `Your account is registered on "${old}". Ask administration to approve this device instead. When they do, the old one is signed out.` : 'You will use this device, and only this one, to sign in and mark attendance. An administrator must approve it.'}</Head>
+  return <><Progress at={1} /><Head title={old ? 'New device' : 'Set up this device'}>{old ? `Your account is registered on "${old}". Ask administration to approve this device instead. When they do, the old one is signed out.` : session!.user.role === 'SUPER_ADMIN' ? 'A Super Administrator may use two devices. Approve this one on the device where you are already signed in.' : 'You will use this device, and only this one, to sign in and mark attendance. An administrator must approve it.'}</Head>
     <Form submit="Request approval" wide onSubmit={async () => { await api.post('/auth/device/request', { label, platform: platform() }); await refresh(); }}><Text label="Name for this device" name="label" value={label} onChange={setL} maxLength={60} /></Form></>;
 }
 function Pending() {

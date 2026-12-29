@@ -307,6 +307,8 @@ model Device {
   lastVerifiedAt DateTime?                  @db.Timestamptz(3)
   revokedAt      DateTime?                  @db.Timestamptz(3)
   revokedReason  String?
+  /// The second of the two working devices a Super Administrator may have.
+  second         Boolean                    @default(false)
   createdAt      DateTime                   @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime                   @updatedAt @db.Timestamptz(3)
   user           User                       @relation(fields: [userId], references: [id])
