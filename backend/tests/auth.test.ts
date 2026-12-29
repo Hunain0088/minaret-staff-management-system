@@ -53,6 +53,10 @@ describe('first sign-in and device registration', () => {
     expect((await phone.post('/auth/device/enroll/verify', phone.create(o.body.data))).body.data.stage).toBe('FULL');
     await phone.session();
     expect((await phone.get('/employees/me')).body.data.employeeCode).toBe('MES-0100');
+    // The name may be part of it, but not all of it.
+    const { checkPasswordRules: rule } = await import('../src/lib/passwords.js'), ok = (p: string, strict = false) => rule(p, 'MES-0100', 'Ayesha Malik', { strict }).then(() => true, () => false);
+    for (const p of ['Ayesha Malik', 'ayeshamalik', 'AyeshaMalik1', 'Ayesha.Malik!!', 'ayeshamalik123', 'MES-0100-xyzq']) expect([p, await ok(p)]).toEqual([p, false]);
+    for (const p of ['Ayesha Malik 4829', 'ayeshamalik786', 'Ayesha-Lahore-7']) { expect([p, await ok(p)]).toEqual([p, true]); expect([p, await ok(p, true)]).toEqual([p, false]); }
     for (const weak of ['short', 'MES-0100-pass', 'aaaaaaaaaaaa', 'Password1234', e.temp]) expect((await phone.post('/auth/change-password', { currentPassword: e.temp, newPassword: weak })).status).toBe(400);
     expect((await phone.post('/auth/change-password', { currentPassword: e.temp, newPassword: 'Correct-Horse-77!' })).status).toBe(200);
     teacher = { ...e, password: 'Correct-Horse-77!', phone, lastStep: 0 };

@@ -22,7 +22,7 @@ const { positionals: [command], values: v } = parseArgs({ allowPositionals: true
 const need = (k: 'id' | 'name' | 'cidr' | 'file' | 'code') => { if (!v[k]) throw new Error(`--${k} is required`); return v[k]!; };
 const find = async () => { const e = await db.employee.findUnique({ where: { employeeCode: need('id').toUpperCase() }, include: { user: true } }); if (!e) throw new Error(`No employee with ID ${v.id}`); return e; };
 const confirm = async (q: string) => { if (v.yes) return; const r = createInterface({ input: process.stdin, output: process.stdout }); const a = await r.question(`${q} Type YES to continue: `); r.close(); if (a !== 'YES') throw new Error('Cancelled'); };
-const typed = async (code: string, name: string) => { const p = process.env.MSMS_NEW_PASSWORD; delete process.env.MSMS_NEW_PASSWORD; if (p) try { await checkPasswordRules(p, code, name, process.env.MSMS_EASY_PASSWORD === 'YES'); } catch (e) { throw Object.assign(e as Error, { exit: 3 }); } return p || undefined; };
+const typed = async (code: string, name: string) => { const p = process.env.MSMS_NEW_PASSWORD; delete process.env.MSMS_NEW_PASSWORD; if (p) try { await checkPasswordRules(p, code, name, { easy: process.env.MSMS_EASY_PASSWORD === 'YES', strict: true }); } catch (e) { throw Object.assign(e as Error, { exit: 3 }); } return p || undefined; };
 const show = (code: string, pw: string) => console.log(`\n  Employee ID:         ${code}\n  Password:            ${pw}\n\n  Write it down now. It can be changed on the profile page after signing in.\n`);
 
 const commands: Record<string, [string, () => Promise<void>]> = {

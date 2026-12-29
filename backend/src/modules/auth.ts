@@ -334,8 +334,8 @@ auth.post('/logout', route(async (req, res) => {
   clearSessionCookie(res);
 }));
 
-export async function checkNewPassword(pw: string, u: { passwordHash: string }, code: string, name: string) {
-  await checkPasswordRules(pw, code, name);
+export async function checkNewPassword(pw: string, u: { passwordHash: string }, code: string, name: string, role: string) {
+  await checkPasswordRules(pw, code, name, { strict: role === SUPER });
   if (await verifyPassword(u.passwordHash, pw)) throw bad('Choose a password different from the current one.');
 }
 
@@ -346,7 +346,7 @@ auth.post('/change-password', loginLimiter, requireUser, route(async (req) => {
     await recordFailure(req, user, 'Wrong current password while changing password');
     throw bad('Your current password is incorrect.');
   }
-  await checkNewPassword(b.newPassword, user, employee.employeeCode, employee.fullName);
+  await checkNewPassword(b.newPassword, user, employee.employeeCode, employee.fullName, user.roleKey);
   await db.user.update({ where: { id: user.id }, data: { ...(await storedPassword(b.newPassword, user.roleKey)), mustChangePassword: false, tempPasswordExpiresAt: null, passwordChangedAt: now() } });
   await security(req, 'PASSWORD_CHANGED');
   await notify(user.id, { type: 'PASSWORD_CHANGED', title: 'Password changed', body: 'Your password was changed. Tell administration immediately if this was not you.' });

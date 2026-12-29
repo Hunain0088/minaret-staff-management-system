@@ -58,7 +58,7 @@ function DetailsFields({ f, set, noName, own }: { noName?: boolean; own?: Timing
 /** The first password: made by the server, or typed by the administrator. */
 function FirstPassword({ own, setOwn, pw, setPw }: { own: boolean; setOwn: (v: boolean) => void; pw: string; setPw: (v: string) => void }) {
   return <fieldset className="rounded-xl border p-4"><legend className="px-1 text-[13px] font-[650]">Password</legend><div className="mb-3 flex flex-wrap gap-2">{([[true, 'I will type it'], [false, 'Create it for me']] as const).map(([v, t]) => <button key={t} type="button" aria-pressed={own === v} onClick={() => setOwn(v)} className={`btn btn-sm ${own === v ? 'btn-primary' : 'btn-plain'}`}>{t}</button>)}</div>
-    {own ? <Password label="Password for this employee" name="password" value={pw} onChange={setPw} autoComplete="new-password" hint={`At least ${useSession().session!.minPasswordLength} characters, without the name or Employee ID. For example three unrelated words and a number.`} /> : <p className="text-[13px] text-muted">A random password is shown after you save.</p>}</fieldset>;
+    {own ? <Password label="Password for this employee" name="password" value={pw} onChange={setPw} autoComplete="new-password" hint={`At least ${useSession().session!.minPasswordLength} characters. The name may be used with something added, for example Ayesha Malik 4829. Not the Employee ID.`} /> : <p className="text-[13px] text-muted">A random password is shown after you save.</p>}</fieldset>;
 }
 export function ResetPassword({ d, onClose, onDone }: { d: any; onClose: () => void; onDone: (r: any) => void }) {
   const [own, setOwn] = useState(true), [pw, setPw] = useState(''), [reason, setReason] = useState('');

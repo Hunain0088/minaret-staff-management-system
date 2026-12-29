@@ -88,7 +88,7 @@ employees.post('/', can('employees.accounts', 'employees.create'), reauthForSupe
   if (b.role !== 'EMPLOYEE' && !req.auth!.permissions.has('employees.accounts')) throw forbidden('Only a Super Administrator can create an administration account.');
   if (b.role === SUPER) requireMain(req);
   if (req.auth!.departments !== 'ALL' && !req.auth!.departments.includes(b.departmentId ?? '')) throw forbidden('Choose one of the departments you are authorized for.');
-  if (b.password) await checkPasswordRules(b.password, b.employeeCode, b.fullName);
+  if (b.password) await checkPasswordRules(b.password, b.employeeCode, b.fullName, { strict: b.role === SUPER });
   try {
     return await db.$transaction(async (tx) => {
       const r = await createEmployee(tx, { ...rest, superAdminSlot: b.role === SUPER ? await freePlace(tx) : undefined });
@@ -243,7 +243,7 @@ employees.post('/:id/status', can('employees.accounts'), route(async (req) => {
 employees.post('/:id/reset-password', can('employees.accounts'), requireReauth, route(async (req) => {
   const { reason, password: typed } = body(req, z.object({ reason: zReason, password: zTyped })), e = await scopedEmployee(req, id(req));
   if (e.userId === req.auth!.user.id) throw forbidden('Use Account Security to change your own password.');
-  if (typed) await checkPasswordRules(typed, e.employeeCode, e.fullName);
+  if (typed) await checkPasswordRules(typed, e.employeeCode, e.fullName, { strict: e.user.roleKey === SUPER });
   if (e.user.superAdminSlot === 1 && e.userId !== req.auth!.user.id) throw forbidden('Nobody else can reset the password of the main Super Administrator. It can be done on the server computer with ADMIN-TOOLS.');
   const password = typed || temporaryPassword(), stored = await storedPassword(password, e.user.roleKey);
   await db.$transaction(async (tx) => {
