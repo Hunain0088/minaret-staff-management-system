@@ -13,7 +13,7 @@ import { AppError, bad, conflict, forbidden, notFound } from '../lib/errors.js';
 import { redact } from '../lib/audit.js';
 import { SUPER } from '../lib/permissions.js';
 import { loadSchedule, shiftWindow, type ShiftSnapshot } from '../lib/schedule.js';
-import { body, can, id, inScope, once, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, zTime } from '../middleware/http.js';
+import { body, can, filesOnlyForSuper, id, inScope, once, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, zTime } from '../middleware/http.js';
 import { assertionOptions, verifyAssertion, zProof } from './auth.js';
 
 export const attendance = Router();
@@ -86,8 +86,9 @@ attendance.get('/mine', route(async (req) => {
   return { records: rows.map(recordView), summary: summarize(rows), days };
 }));
 
-/** The employee's own attendance as an Excel file. */
+/** The own attendance as an Excel file. */
 attendance.get('/mine/export', route(async (req, res) => {
+  filesOnlyForSuper(req);
   const { from, to } = query(req, zRange), e = req.auth!.employee;
   const rows = (await db.attendanceRecord.findMany({ where: { employeeId: e.id, date: { gte: toDbDate(from), lte: toDbDate(to) } }, orderBy: { date: 'asc' } })).map(recordView);
   await sendTable(res, 'xlsx', { title: `Attendance ${e.employeeCode}`, subtitle: `${e.fullName}, ${formatIsoDate(from)} to ${formatIsoDate(to)}`, generatedBy: e.fullName, rows, columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'checkInAt', label: 'Check in', type: 'time' }, { key: 'checkOutAt', label: 'Check out', type: 'time' }, { key: 'workedMinutes', label: 'Worked', type: 'minutes' }, { key: 'lateMinutes', label: 'Late by', type: 'minutes' }, { key: 'earlyMinutes', label: 'Left early by', type: 'minutes' }, { key: 'status', label: 'Status', type: 'enum' }] });

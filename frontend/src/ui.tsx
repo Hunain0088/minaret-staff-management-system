@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, ChevronsUpDown,
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink } from 'react-router';
 import { api, ApiError, fmtDate, label, type Loaded } from './lib';
+import { useMayDownload } from './session';
 
 // ---- Notices ----------------------------------------------------------------
 type Toast = { id: number; ok: boolean; text: string };
@@ -85,7 +86,7 @@ export const Row = ({ title, note, children }: { title: ReactNode; note?: ReactN
 /** Two related pages under one menu entry. */
 export const PageTabs = ({ items }: { items: [string, string][] }) => <nav aria-label="Views" className="no-print mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b">{items.map(([to, l]) => <NavLink key={to} to={to} end className={({ isActive }) => `-mb-px whitespace-nowrap border-b-[3px] px-3 py-2 font-medium ${isActive ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{l}</NavLink>)}</nav>;
 /** Saves the list on this page as an Excel file. */
-export function ExcelButton({ path, small }: { path: string; small?: boolean }) { const [busy, set] = useState(false), toast = useToast(); return <Button small={small} busy={busy} onClick={async () => { set(true); try { await api.download(path); toast.ok('Excel file saved to your downloads.'); } catch (e) { toast.fail(e); } finally { set(false); } }}>{!busy && <FileSpreadsheet className="size-4" />}Excel</Button>; }
+export function ExcelButton({ path, small }: { path: string; small?: boolean }) { const [busy, set] = useState(false), toast = useToast(), may = useMayDownload(); if (!may) return null; return <Button small={small} busy={busy} onClick={async () => { set(true); try { await api.download(path); toast.ok('Excel file saved to your downloads.'); } catch (e) { toast.fail(e); } finally { set(false); } }}>{!busy && <FileSpreadsheet className="size-4" />}Excel</Button>; }
 export const Spinner = () => <div className="grid place-items-center py-14 text-muted" role="status"><Loader2 className="size-6 animate-spin" /><span className="sr-only">Loading</span></div>;
 export function Load<T>({ from, children }: { from: Loaded<T>; children: (d: T) => ReactNode }) {
   if (from.data) return <div className={from.loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>{children(from.data)}</div>;

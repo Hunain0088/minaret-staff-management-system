@@ -13,6 +13,8 @@ interface Ctx { config: Config | null; session: Session | null; ready: boolean; 
 const C = createContext<Ctx>(null!);
 export const useSession = () => useContext(C);
 
+/** Only a Super Administrator takes lists out as files, and not while looking at somebody else's account. */
+export const useMayDownload = () => { const s = useSession().session; return s?.user.role === 'SUPER_ADMIN' && !s.viewer; };
 export const luminance = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 export const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 /** Darkens a colour until text in it is readable on white, so any logo colour gives an accessible interface. */

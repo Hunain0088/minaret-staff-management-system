@@ -83,7 +83,13 @@ describe('Excel', () => {
   it('writes real dates, times and numbers', async () => {
     const ws = (await file('/employees/export?format=xlsx')).worksheets[0], head = ws.getRow(4).values as string[], col = head.indexOf('Joined'); let row = 0; ws.eachRow((r, n) => { if (r.values && (r.values as any[]).includes('MES-0910')) row = n; });
     expect(ws.getCell(row, col).value).toEqual(new Date('2026-02-03T00:00:00.000Z')); expect(ws.getCell(row, col).numFmt).toBe('dd/mm/yyyy');
-    await teacher.phone.signIn(teacher); expect((await file('/attendance/mine/export?from=2026-01-01&to=2026-01-31', teacher)).worksheets[0].getRow(4).values).toContain('Late by');
+    expect((await file('/attendance/mine/export?from=2026-01-01&to=2026-01-31')).worksheets[0].getRow(4).values).toContain('Late by');
     expect((await file('/reports/devices?from=2020-01-01&to=2021-01-01&format=xlsx')).worksheets[0].getRow(4).values).toContain('MAC address');
+  });
+  it('gives files only to a Super Administrator', async () => {
+    const range = 'from=2026-01-01&to=2026-01-31'; await teacher.phone.signIn(teacher); expect((await teacher.phone.get(`/attendance/mine?${range}`)).status).toBe(200); expect((await teacher.phone.get(`/attendance/mine/export?${range}`)).status).toBe(403);
+    // School Administration with every report permission still reads on the screen only.
+    await db.user.update({ where: { id: teacher.userId }, data: { roleKey: 'ADMIN', allDepartments: true } }); await db.userPermission.createMany({ data: ['reports.view', 'employees.view', 'employees.export'].map((permissionKey) => ({ userId: teacher.userId, permissionKey, grantedById: admin1.userId })), skipDuplicates: true });
+    expect((await teacher.phone.get(`/reports/daily?${range}`)).status).toBe(200); for (const f of ['xlsx', 'csv', 'pdf']) for (const p of [`/reports/daily?${range}&format=${f}`, `/employees/export?format=${f}`]) expect([p, (await teacher.phone.get(p)).status]).toEqual([p, 403]);
   });
 });

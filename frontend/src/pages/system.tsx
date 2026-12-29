@@ -2,7 +2,7 @@ import { Download, Plus, Printer, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { addDays, api, DAY_NAMES, fmtDate, fmtDateTime, fmtMinutes, fmtTime, label, qs, today, useLoad, decideRequest, waitingRequests, type Waiting } from '../lib';
-import { contrast, readable, useSession } from '../session';
+import { contrast, readable, useSession, useMayDownload } from '../session';
 import { Area, Badge, Button, Check, DateRange, Empty, ExcelButton, Facts, Field, Filters, Form, Legend, Load, Modal, Note, Num, Page, PageTabs, Panel, Person, Select, Switch, Table, Tabs, Text, useConfirm, useToast } from '../ui';
 import { STATUS_OPTS } from './admin';
 import { Brand } from './auth';
@@ -11,13 +11,13 @@ import { opts } from './employees';
 const TABS: ['reports' | 'analytics', string][] = [['reports', 'Reports'], ['analytics', 'Analytics']];
 export function Reports() {
   const [tab, setTab] = useState<'reports' | 'analytics'>('reports');
-  const [p] = useSearchParams(), list = useLoad<any[]>('/reports'), deps = useLoad<any[]>('/org/departments'), { can } = useSession(), emps = useLoad<any[]>(can('employees.view') ? '/employees' : null), toast = useToast(), [busy, setBusy] = useState('');
+  const [p] = useSearchParams(), list = useLoad<any[]>('/reports'), deps = useLoad<any[]>('/org/departments'), { can } = useSession(), emps = useLoad<any[]>(can('employees.view') ? '/employees' : null), toast = useToast(), may = useMayDownload(), [busy, setBusy] = useState('');
   const [f, set] = useState({ key: p.get('report') ?? 'daily', from: `${today().slice(0, 7)}-01`, to: today(), departmentId: '', employeeId: '', status: '', q: '' }), u = (k: string) => (v: string) => set((o) => ({ ...o, [k]: v }));
   const { key, ...filters } = f, q = qs(filters), needEmp = key === 'employee' && !f.employeeId, r = useLoad(needEmp ? null : `/reports/${key}?${q}`);
   const show = (v: any, t?: string) => (v === null || v === undefined || v === '' ? '' : t === 'date' ? fmtDate(v) : t === 'time' ? fmtTime(v) : t === 'datetime' ? fmtDateTime(v) : t === 'minutes' ? (v ? (v < 60 ? `${v} min` : fmtMinutes(v)) : '') : t === 'enum' ? <Badge value={v} /> : String(v));
   const dl = async (x: string) => { setBusy(x); try { await api.download(`/reports/${key}?${q}&format=${x}`); } catch (e) { toast.fail(e); } finally { setBusy(''); } };
   if (tab === 'analytics') return <Page title="Reports & analytics" intro="Review staff attendance reports."><Tabs value={tab} onChange={setTab} items={TABS} /><Analytics /></Page>;
-  return <Page title={r.data?.title ?? 'Reports & analytics'} intro={r.data?.subtitle} actions={r.data && <><Button busy={busy === 'xlsx'} onClick={() => dl('xlsx')}><Download className="size-4" />Excel</Button><Button busy={busy === 'csv'} onClick={() => dl('csv')}><Download className="size-4" />CSV</Button><Button busy={busy === 'pdf'} onClick={() => dl('pdf')}><Download className="size-4" />PDF</Button><PrintButton /></>}>
+  return <Page title={r.data?.title ?? 'Reports & analytics'} intro={r.data?.subtitle} actions={r.data && <>{may && <><Button busy={busy === 'xlsx'} onClick={() => dl('xlsx')}><Download className="size-4" />Excel</Button><Button busy={busy === 'csv'} onClick={() => dl('csv')}><Download className="size-4" />CSV</Button><Button busy={busy === 'pdf'} onClick={() => dl('pdf')}><Download className="size-4" />PDF</Button></>}<PrintButton /></>}>
     <Tabs value={tab} onChange={setTab} items={TABS} />
     <div className="no-print mb-2 flex gap-2 overflow-x-auto pb-3" role="group" aria-label="Choose a report">{(list.data ?? []).map((x) => <button key={x.key} aria-pressed={x.key === key} title={x.description} onClick={() => u('key')(x.key)} className={`btn btn-sm shrink-0 ${x.key === key ? 'btn-primary' : 'btn-plain'}`}>{x.title.replace(' Report', '').replace(' Attendance', '')}</button>)}</div>
     <div className="no-print"><DateRange from={f.from} to={f.to} today={today()} onChange={(v) => set((o) => ({ ...o, ...v }))} /></div>

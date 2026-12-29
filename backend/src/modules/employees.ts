@@ -12,7 +12,7 @@ import { PERMISSIONS, SUPER } from '../lib/permissions.js';
 import { checkPasswordRules, readPassword, storedPassword } from '../lib/passwords.js';
 import { setTiming, timingOf, zTiming } from '../lib/timing.js';
 import { employeeTemplate, label, readXlsx, sendTable, sendXlsx } from '../lib/export.js';
-import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason } from '../middleware/http.js';
+import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, filesOnlyForSuper } from '../middleware/http.js';
 import { PASSWORD_REQUEST_MS } from './auth.js';
 import { revokeDevice } from './devices.js';
 
@@ -55,6 +55,7 @@ const listWhere = (req: Parameters<typeof inScope>[0], q: z.infer<typeof zList>)
 employees.get('/', can('employees.view'), route(async (req) => (await db.employee.findMany({ where: listWhere(req.auth!, query(req, zList)), include, orderBy: { employeeCode: 'asc' } })).map(view)));
 
 employees.get('/export', can('employees.export'), route(async (req, res) => {
+  filesOnlyForSuper(req);
   const { format, ...q } = query(req, zList.extend({ format: z.enum(['csv', 'xlsx', 'pdf']).default('csv') }));
   const rows = (await db.employee.findMany({ where: listWhere(req.auth!, q), include, orderBy: { employeeCode: 'asc' } })).map(view);
   await audit(req, { action: 'EMPLOYEES_EXPORTED', entity: 'Employee', detail: { count: rows.length, format } });
