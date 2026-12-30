@@ -10,7 +10,9 @@ export interface Feature { key: string; title: string; text: string; added: stri
  * New features that only the Developer sees until they are released on the page "New features". The key is asked on the server with
  * `needFeature` and in the pages with `useFeature`. When a feature has been released for good, its entry and the checks are taken out.
  */
-export const FEATURES: Feature[] = [];
+export const FEATURES: Feature[] = [
+  { key: 'leave-people', title: 'Leave of each person', text: 'Leave Management has a new tab, "Each person": how many days of every leave type each person has, has used, is waiting for and has left, who is on leave today, and an Excel file of it.', added: '2026-12-30' },
+];
 
 const STORE = 'state.released';
 const who = (a: Auth) => (a.viewer ?? a).user;

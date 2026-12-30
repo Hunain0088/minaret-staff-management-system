@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db, isConflict, lock, type Tx } from '../db.js';
+import { db, isConflict, lock, type Prisma, type Tx } from '../db.js';
 import type { Employee, LeaveType } from '../generated/prisma/client.js';
 import { audit, notify, notifyAdmins } from '../lib/audit.js';
 import { reclassifyAbsences } from '../lib/attendance.js';
 import { addDays, dateRange, formatIsoDate, fromDbDate, localDate, now, toDbDate } from '../lib/clock.js';
 import { bad, conflict, forbidden, notFound } from '../lib/errors.js';
+import { sendTable, type Column } from '../lib/export.js';
+import { needFeature } from '../lib/features.js';
 import { loadSchedule } from '../lib/schedule.js';
-import { body, can, id, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, zReason } from '../middleware/http.js';
+import { body, can, filesOnlyForAdmins, id, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, zReason } from '../middleware/http.js';
 
 /** After a change of the joining date: allocations in proportion follow, except those set by hand and those where more is already used. */
 export async function joiningChanged(tx: Tx, e: Member, joined: Date) {
@@ -149,6 +151,37 @@ leaves.post('/:id/cancel', route(async (req) => {
 leaves.get('/', can('leaves.view', 'leaves.review'), route(async (req) => {
   const q = query(req, z.object({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']).optional() }));
   return (await db.leaveRequest.findMany({ where: { status: q.status, employee: inScope(req.auth!) }, include: { leaveType: true, employee: { include: { department: true } } }, orderBy: { createdAt: 'desc' }, take: 1000 })).map(view);
+}));
+/** Every active person with the leave of one year. Read in a few queries, however many people there are. */
+async function everyone(where: Prisma.EmployeeWhereInput, year: number) {
+  const today = localDate(), span = { gte: toDbDate(`${year}-01-01`), lte: toDbDate(`${year}-12-31`) };
+  const people = await db.employee.findMany({ where: { AND: [where, { attendanceExempt: false, user: { status: 'ACTIVE' } }] }, include: { department: true, designation: true }, orderBy: { fullName: 'asc' } }), ids = { in: people.map((e) => e.id) };
+  const [types, rows, requests, rules, away] = await Promise.all([
+    db.leaveType.findMany({ orderBy: { name: 'asc' } }), db.leaveBalance.findMany({ where: { employeeId: ids, year } }),
+    db.leaveRequest.groupBy({ by: ['employeeId', 'leaveTypeId', 'status'], where: { employeeId: ids, status: { in: ['PENDING', 'APPROVED'] }, startDate: span }, _sum: { days: true } }), db.leaveRule.findMany(),
+    db.leaveRequest.findMany({ where: { employeeId: ids, status: 'APPROVED', startDate: { lte: toDbDate(today) }, endDate: { gte: toDbDate(today) } }, include: { leaveType: true } }),
+  ]);
+  const list = people.map((e) => {
+    const off = away.find((l) => l.employeeId === e.id);
+    return { id: e.id, employeeId: e.id, employeeCode: e.employeeCode, fullName: e.fullName, departmentId: e.departmentId, department: e.department?.name ?? null, designation: e.designation?.name ?? null, joiningDate: fromDbDate(e.joiningDate),
+      onLeave: off ? { type: off.leaveType.name, until: fromDbDate(off.endDate) } : null,
+      leave: Object.fromEntries(types.map((t) => {
+        const b = rows.find((r) => r.employeeId === e.id && r.leaveTypeId === t.id), rule = rules.find((r) => r.departmentId === e.departmentId && r.leaveTypeId === t.id), sum = (status: string) => requests.find((r) => r.employeeId === e.id && r.leaveTypeId === t.id && r.status === status)?._sum.days ?? 0;
+        const has = t.active && (rule?.allowed ?? true), used = t.tracksBalance ? b?.used ?? 0 : sum('APPROVED'), allocated = t.tracksBalance ? b?.allocated ?? (has ? dueDays(rule?.days ?? t.defaultDays, rule?.prorated ?? false, e.joiningDate, year) : 0) : null;
+        return [t.id, { has, allocated, used, pending: sum('PENDING'), remaining: allocated === null ? null : allocated - used }];
+      })) };
+  });
+  // A type that nobody has any days of, and nobody uses, would only be a column of zeros.
+  return { year, people: list, types: types.filter((t) => list.some((p) => { const l = p.leave[t.id]; return l.allocated || l.used || l.pending; })).map((t) => ({ id: t.id, name: t.name, tracksBalance: t.tracksBalance })) };
+}
+leaves.get('/people', can('leaves.view', 'leaves.allocate'), needFeature('leave-people'), route(async (req) => everyone(inScope(req.auth!), query(req, zYear).year)));
+leaves.get('/people/export', can('leaves.view', 'leaves.allocate'), needFeature('leave-people'), route(async (req, res) => {
+  filesOnlyForAdmins(req);
+  const { year, people, types } = await everyone(inScope(req.auth!), query(req, zYear).year), n = (key: string, label: string): Column => ({ key, label, type: 'number' });
+  await audit(req, { action: 'REPORT_EXPORTED', entity: 'Report', entityId: 'leave-people', detail: { year, rows: people.length } });
+  await sendTable(res, 'xlsx', { title: `Leave of each person ${year}`, subtitle: `${people.length} people`, generatedBy: req.auth!.employee.fullName,
+    columns: [{ key: 'employeeCode', label: 'Employee ID' }, { key: 'fullName', label: 'Name', width: 1.8 }, { key: 'department', label: 'Department', width: 1.4 }, ...types.flatMap((t) => (t.tracksBalance ? [n(`${t.id}a`, `${t.name}: total`), n(`${t.id}u`, `${t.name}: used`), n(`${t.id}p`, `${t.name}: waiting`), n(`${t.id}r`, `${t.name}: left`)] : [n(`${t.id}u`, `${t.name}: used`), n(`${t.id}p`, `${t.name}: waiting`)]))],
+    rows: people.map((p) => ({ employeeCode: p.employeeCode, fullName: p.fullName, department: p.department ?? '', ...Object.fromEntries(types.flatMap((t) => { const l = p.leave[t.id]; return [[`${t.id}a`, l.allocated], [`${t.id}u`, l.used], [`${t.id}p`, l.pending], [`${t.id}r`, l.remaining]]; })) })) });
 }));
 leaves.post('/:id/decision', can('leaves.review'), route(async (req) => {
   const b = body(req, z.object({ approve: z.boolean(), reason: z.string().trim().max(1000).optional() }).refine((v) => v.approve || (v.reason ?? '').length >= 5, { path: ['reason'], message: 'Give a reason for rejecting' }));

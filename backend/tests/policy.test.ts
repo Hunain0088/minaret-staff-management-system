@@ -51,3 +51,19 @@ describe('leave in proportion to the months since joining', () => {
     await admin.phone.put(`/leaves/balances/${t.id}`, { leaveTypeId: casual, year: 2026, allocated: 8, reason: 'Agreed with the principal' }); await rule(10, true); await joined('2026-02-01'); expect(await left(2026)).toBe(8);
   });
 });
+describe('leave of each person', () => {
+  const people = async (year = 2026) => (await admin.phone.get(`/leaves/people?year=${year}`)), release = (value: string[]) => db.systemSetting.upsert({ where: { key: 'state.released' }, create: { key: 'state.released', value }, update: { value } });
+  it('is seen by administration only after the Developer released it, and never by staff', async () => {
+    expect((await people()).status).toBe(404); expect((await admin.phone.get('/leaves/people/export')).status).toBe(404); await release(['leave-people']); expect((await people()).status).toBe(200); expect((await t.phone.get('/leaves/people')).status).toBe(403);
+  });
+  it('shows the same numbers as the profile, waiting and approved, and who is on leave', async () => {
+    const d = (await people()).body.data, p = d.people.find((x: any) => x.id === t.id); expect(d.people.map((x: any) => x.employeeCode)).toEqual(['MES-0100']); expect(d.types.map((x: any) => x.name)).toEqual(['Casual Leave']);
+    expect(p).toMatchObject({ department: 'Education', onLeave: null }); expect(p.leave[casual]).toEqual({ has: true, allocated: 8, used: 0, pending: 1, remaining: 8 });
+    const l = await db.leaveRequest.findFirstOrThrow({ where: { employeeId: t.id, status: 'PENDING' } }); expect((await admin.phone.post(`/leaves/${l.id}/decision`, { approve: true })).status).toBe(200); await day('2026-04-06', '08:00');
+    const q = (await people()).body.data.people[0], own = (await admin.phone.get(`/leaves/balances/${t.id}?year=2026`)).body.data.find((b: any) => b.leaveTypeId === casual); expect(q.leave[casual]).toEqual({ has: true, allocated: own.allocated, used: own.used, pending: own.pending, remaining: own.remaining }); expect(q.leave[casual]).toMatchObject({ used: 1, remaining: 7 }); expect(q.onLeave).toEqual({ type: 'Casual Leave', until: '2026-04-06' });
+    // Without a limit there is nothing left to show, only what was used.
+    const unpaid = (await db.leaveType.findFirstOrThrow({ where: { name: 'Unpaid Leave' } })).id; await db.leaveRequest.create({ data: { employeeId: t.id, leaveTypeId: unpaid, startDate: new Date('2026-05-04'), endDate: new Date('2026-05-05'), days: 2, reason: 'Travel', status: 'APPROVED' } });
+    expect((await people()).body.data.people[0].leave[unpaid]).toEqual({ has: true, allocated: null, used: 2, pending: 0, remaining: null }); expect((await people(2027)).body.data.people[0].leave[casual]).toMatchObject({ allocated: 10, used: 0 });
+  });
+  it('comes as an Excel file for administration', async () => { const r = await admin.phone.get('/leaves/people/export?year=2026'); expect(r.status).toBe(200); expect(r.headers['content-type']).toContain('spreadsheet'); expect((await t.phone.get('/leaves/people/export')).status).toBe(403); });
+});

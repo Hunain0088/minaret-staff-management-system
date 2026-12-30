@@ -28,7 +28,7 @@ describe('the Developer', () => {
 });
 describe('new features', () => {
   it('are seen by the Developer first, and by everybody after the release', async () => {
-    expect((await dev.phone.get('/developer/features')).body.data).toEqual([]); expect(await features(dev)).toEqual([]);
+    const real = FEATURES.splice(0); expect((await dev.phone.get('/developer/features')).body.data).toEqual([]); expect(await features(dev)).toEqual([]);
     FEATURES.push({ key: 'trial', title: 'Trial', text: 'Only for this test', added: '2026-12-30' });
     try {
       expect([await features(dev), await features(main), await features(staff)]).toEqual([['trial'], [], []]); expect((await main.phone.get('/developer/features')).status).toBe(403); expect((await main.phone.post('/developer/features/trial', { released: true })).status).toBe(403); expect((await staff.phone.get('/developer/features')).status).toBe(403);
@@ -37,7 +37,7 @@ describe('new features', () => {
       expect((await dev.phone.post('/developer/features/nothing', { released: true })).status).toBe(404); expect((await dev.phone.post('/developer/features/trial', { released: true })).status).toBe(200);
       expect([await features(main), await features(staff)]).toEqual([['trial'], ['trial']]); expect((await dev.phone.get('/developer/features')).body.data[0].released).toBe(true); expect(await db.auditLog.count({ where: { action: 'FEATURE_RELEASED' } })).toBe(1);
       expect((await dev.phone.post('/developer/features/trial', { released: false })).status).toBe(200); expect([await features(main), await features(dev)]).toEqual([[], ['trial']]);
-    } finally { FEATURES.pop(); }
+    } finally { FEATURES.splice(0, FEATURES.length, ...real); }
   });
 });
 describe('removing the Developer', () => {

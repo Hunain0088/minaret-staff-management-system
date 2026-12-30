@@ -31,6 +31,8 @@ Nobody can approve their own leave or correction. The other administrator must d
 
 **Late arrivals become absent days.** Settings > Attendance. Three in one calendar month count as one absent day; 0 switches it off. Half days and absent days are not counted again. The monthly and the department report show **Absent for late** and **Total absent**. The day itself keeps the status Late.
 
+**Leave of each person.** Leave Management > **Each person**: days left, total, used and waiting for every leave type, who is on leave today, and an Excel file.
+
 **Leave in proportion.** Leave Management > Leave by department > the box under the number of days. Whoever joins during the year gets one twelfth for each month from joining to December.
 
 **Friday.** Under the check-in and check-out time of a person, a department or a shift, switch on **Different times on Friday**. Late, grace time and check-out then follow the Friday times. A person with own times has an own Friday too and does not take over the Friday of the department.
