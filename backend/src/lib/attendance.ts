@@ -60,6 +60,10 @@ export function payPeriod(month: string, startDay: number) {
 const NOT_LATE: AttendanceStatus[] = ['HALF_DAY', 'ABSENT', 'ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'];
 /** A late arrival that counts towards an absent day. A day that already lost a half or the whole of it is not punished twice. */
 export const isLate = (r: { status: AttendanceStatus; lateMinutes: number }) => r.lateMinutes > 0 && !NOT_LATE.includes(r.status);
+/** Days before attendance started: nobody was absent, and whoever checked in has a plain working day. The records themselves stay as they are. */
+export function fromStart<T extends { date: string; status: AttendanceStatus; lateMinutes: number }>(rows: T[], start: string | null): T[] {
+  return !start ? rows : rows.filter((r) => r.date >= start || r.status !== 'ABSENT').map((r) => (r.date >= start || ['ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'].includes(r.status) ? r : { ...r, status: 'PRESENT' as const, lateMinutes: 0, ...('earlyMinutes' in r ? { earlyMinutes: 0 } : {}) }));
+}
 /** So many late arrivals in one salary month make one absent day. Counted for each person and month by itself; 0 switches it off. */
 export function lateAbsences(rows: { employeeId: string; date: string; status: AttendanceStatus; lateMinutes: number }[], per: number, startDay: number) {
   if (!per) return 0;
@@ -162,8 +166,8 @@ export async function mark(e: Emp, action: 'CHECK_IN' | 'CHECK_OUT', ctx: { user
 
 /** Tells the person where they stand with the late arrivals of this salary month. */
 async function lateWarning(tx: Tx, employeeId: string, date: string) {
-  const { latesPerAbsent: per, payrollStartDay } = (await getSettings()).attendance; if (!per) return '';
-  const rows = await tx.attendanceRecord.findMany({ where: { employeeId, lateMinutes: { gt: 0 }, date: { gte: toDbDate(payPeriod(payMonth(date, payrollStartDay), payrollStartDay).from), lte: toDbDate(date) } }, select: { status: true, lateMinutes: true } }), n = rows.filter(isLate).length;
+  const { latesPerAbsent: per, payrollStartDay, startDate } = (await getSettings()).attendance; if (!per || (startDate && date < startDate)) return '';
+  const rows = await tx.attendanceRecord.findMany({ where: { employeeId, lateMinutes: { gt: 0 }, date: { gte: toDbDate([payPeriod(payMonth(date, payrollStartDay), payrollStartDay).from, startDate ?? ''].sort().at(-1)!), lte: toDbDate(date) } }, select: { status: true, lateMinutes: true } }), n = rows.filter(isLate).length;
   return n % per ? ` Late arrivals this salary month: ${n}. Every ${per} count as one absent day.` : ` This is late arrival ${n} this salary month, and every ${per} count as one absent day.`;
 }
 
@@ -181,7 +185,7 @@ export async function finalizeAttendance() {
   const from = through ? addDays(through, 1) : today;
   const employees = await db.employee.findMany({ where: { attendanceExempt: false, user: { status: { in: ['ACTIVE', 'SUSPENDED'] } } }, include: { user: true } });
   const start = from > today ? today : from;
-  const planFor = await loadSchedule(start, today);
+  const planFor = await loadSchedule(start, today), { startDate } = (await getSettings()).attendance;
   let changed = 0, complete = true;
   for (const date of dateRange(start, today)) {
     let dayDone = date < today;
@@ -209,6 +213,7 @@ export async function finalizeAttendance() {
         }
         const status = STATUS_FOR[plan.kind];
         if (!status) return 0; // No shift assigned: nothing was expected, so nothing is recorded.
+        if (status === 'ABSENT' && startDate && date < startDate) return 0;
         const r = await tx.attendanceRecord.create({ data: { employeeId: e.id, date: toDbDate(date), createdAt: t, status, shiftId: plan.shift?.shiftId, shiftSnapshot: plan.shift ? json(plan.shift) : undefined, note: plan.label, finalized: true } });
         await addEvent(tx, r, 'DAY_CLOSED');
         return 1;
@@ -243,11 +248,11 @@ export async function reclassifyAbsences(tx: Tx, where: Prisma.AttendanceRecordW
   return rows.length;
 }
 
-export type LiveStatus = AttendanceStatus | 'NOT_YET' | 'UNASSIGNED' | 'DELETED';
+export type LiveStatus = AttendanceStatus | 'NOT_YET' | 'UNASSIGNED' | 'DELETED' | 'NOT_STARTED';
 /** Everyone's status for a date, including people who have not checked in yet. */
 export async function dayBoard(date: string, where: Prisma.EmployeeWhereInput) {
   const t = now();
-  const [employees, plan, cleared] = await Promise.all([
+  const { startDate } = (await getSettings()).attendance, [employees, plan, cleared] = await Promise.all([
     db.employee.findMany({ where: { AND: [where, { attendanceExempt: false, user: { status: 'ACTIVE' }, joiningDate: { lte: toDbDate(date) } }] }, include: { department: true, designation: true, attendance: { where: { date: toDbDate(date) } } }, orderBy: { fullName: 'asc' } }),
     loadSchedule(date, date), clearedDays(date),
   ]);
@@ -256,7 +261,7 @@ export async function dayBoard(date: string, where: Prisma.EmployeeWhereInput) {
     let status: LiveStatus;
     if (r) status = r.status;
     else if (staysEmpty(cleared.get(e.id), p.kind === 'WORKING' ? shiftWindow(date, p.shift!).closes : null)) status = 'DELETED';
-    else if (p.kind === 'WORKING') status = t < new Date(shiftWindow(date, p.shift!).start.getTime() + p.shift!.graceMinutes * 60_000) ? 'NOT_YET' : 'ABSENT';
+    else if (p.kind === 'WORKING') status = t < new Date(shiftWindow(date, p.shift!).start.getTime() + p.shift!.graceMinutes * 60_000) ? 'NOT_YET' : startDate && date < startDate ? 'NOT_STARTED' : 'ABSENT';
     else status = p.kind === 'UNASSIGNED' ? 'UNASSIGNED' : p.kind;
     const s = (r?.shiftSnapshot as ShiftSnapshot | null) ?? p.shift;
     return {

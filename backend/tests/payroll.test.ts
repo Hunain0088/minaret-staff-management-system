@@ -42,3 +42,16 @@ describe('salary month', () => {
     expect(await mine()).toMatchObject({ countedLates: 2, lateAbsences: 0, lateFrom: '2026-02-01', lateTo: '2026-02-28' });
   });
 });
+describe('the day attendance starts', () => {
+  it('makes nobody absent before it, and counts a check-in as a plain working day', async () => {
+    const set = async (startDate: string | null) => { await reauth(admin); const { settings } = (await admin.phone.get('/settings')).body.data; return admin.phone.put('/settings', { ...settings, attendance: { ...settings.attendance, payrollStartDay: 26, startDate } }); };
+    expect((await set(null)).status).toBe(200); const two = async () => (await get('payroll')).body.data.rows[0]; expect((await two()).deduct).toBe(3.5); expect((await set('2026-02-31x')).status).toBe(400);
+    // Three late days, a half day and an absent day lie before it; the unpaid leave is counted all the same.
+    expect((await set('2026-02-07')).status).toBe(200); expect(await two()).toMatchObject({ workDays: 8, full: 6, half: 0, late: 0, absent: 0, byLate: 0, unpaid: 1, deduct: 1 }); expect((await get('monthly')).body.data.rows[0]).toMatchObject({ absentAll: 0, late: 0 });
+    expect((await t.phone.get('/attendance/mine?from=2026-02-01&to=2026-02-28')).body.data.summary).toMatchObject({ countedLates: 0, lateAbsences: 0 });
+    // The night after the last day before the start, and the night after the first day.
+    const { dayBoard, finalizeAttendance } = await import('../src/lib/attendance.js'), { setState } = await import('../src/lib/settings.js'); await at('2026-03-02', '09:00'); await admin.phone.signIn(admin); await set('2026-03-03'); await setState('attendance.finalizedThrough', '2026-03-01');
+    const st = async (d: string) => (await dayBoard(d, { id: t.id }))[0].status; expect(await st('2026-03-02')).toBe('NOT_STARTED'); await at('2026-03-03', '09:00'); expect(await st('2026-03-03')).toBe('ABSENT'); await at('2026-03-04', '07:00'); await finalizeAttendance();
+    const on = (d: string) => db.attendanceRecord.count({ where: { date: toDbDate(d) } }); expect(await on('2026-03-02')).toBe(0); expect(await on('2026-03-03')).toBe(2); expect((await admin.phone.signIn(admin)).status).toBe(200); expect((await admin.phone.get('/dashboard/admin')).status).toBe(200);
+  });
+});

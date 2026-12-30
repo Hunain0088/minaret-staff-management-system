@@ -30,6 +30,8 @@ Nobody can approve their own leave or correction. The other administrator must d
 
 **Absent after a certain time.** Departments > **Edit** > **Absent after**. A later check-in is still recorded with its time, but the day counts as absent.
 
+**First day of attendance.** Settings > Attendance > *Attendance counts from*. Before it nobody is absent, and a day with a check-in is a plain working day without deduction.
+
 **Salary month.** It runs from the 26th to the 25th and is named after the month it ends in (Settings > Attendance > first day; 1 is the calendar month). Reports > **Payroll** shows one row for each employee; its Excel file has a second sheet with every day. *Days to deduct* = absent + absent for late + half days / 2 + unpaid leave. Days without a check-out are listed but not deducted.
 
 **Late arrivals become absent days.** Settings > Attendance. Three in one salary month count as one absent day; 0 switches it off. Half days and absent days are not counted again. The monthly and the department report show **Absent for late** and **Total absent**. The day itself keeps the status Late.

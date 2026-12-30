@@ -3,7 +3,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { db, Prisma } from '../db.js';
 import { audit } from '../lib/audit.js';
-import { dayBoard, isLate, lateAbsences, payMonth, payPeriod } from '../lib/attendance.js';
+import { dayBoard, fromStart, isLate, lateAbsences, payMonth, payPeriod } from '../lib/attendance.js';
 import { getSettings } from '../lib/settings.js';
 import { addDays, clockHealth, dateRange, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { bad, forbidden, notFound } from '../lib/errors.js';
@@ -33,8 +33,8 @@ async function records(req: Request, f: Filter, where: Prisma.AttendanceRecordWh
   return rows.map((r) => ({ ...person(r.employee), employeeId: r.employeeId, date: fromDbDate(r.date), shift: (r.shiftSnapshot as any)?.shiftName ?? '', checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, workedMinutes: r.workedMinutes, overtimeMinutes: r.overtimeMinutes, lateMinutes: r.lateMinutes, earlyMinutes: r.earlyMinutes, status: r.status, note: r.note ?? '' }));
 }
 type Rec = Awaited<ReturnType<typeof records>>[number];
-async function totals(rows: Rec[]) {
-  const { latesPerAbsent, payrollStartDay } = (await getSettings()).attendance, byLate = lateAbsences(rows, latesPerAbsent, payrollStartDay);
+async function totals(all: Rec[]) {
+  const { latesPerAbsent, payrollStartDay, startDate } = (await getSettings()).attendance, rows = fromStart(all, startDate), byLate = lateAbsences(rows, latesPerAbsent, payrollStartDay);
   const { counts: c, workedMinutes, overtimeMinutes, lateDays } = summarize(rows as never);
   const attended = c.PRESENT + c.LATE + c.EARLY_DEPARTURE + c.HALF_DAY + c.MISSING_CHECKOUT, expected = attended + c.ABSENT;
   return { present: attended, late: lateDays, early: rows.filter((r) => r.earlyMinutes > 0).length, half: c.HALF_DAY, missing: c.MISSING_CHECKOUT, absent: c.ABSENT, byLate, absentAll: c.ABSENT + byLate, leave: c.ON_LEAVE, workedMinutes, overtimeMinutes, rate: expected ? `${Math.round((attended / expected) * 100)}%` : '' };
@@ -49,8 +49,8 @@ const MARKS: [string, string, string][] = [['P', 'present', 'FFDDF3E4'], ['L', '
 const MARK: Record<string, string> = { PRESENT: 'P', LATE: 'L', EARLY_DEPARTURE: 'E', HALF_DAY: 'H', MISSING_CHECKOUT: 'M', ABSENT: 'A', ON_LEAVE: 'LV', HOLIDAY: 'HD', WEEKLY_OFF: 'O' };
 /** What the office needs to work out the salaries of one period: everybody on the list, also without a single record. */
 async function payroll(req: Request, all: Filter): Promise<Result> {
-  const f = { ...all, status: undefined }, rows = await records(req, f), by = new Map(group(rows, (r) => r.employeeId)), days = dateRange(f.from, f.to);
-  const staff = (await db.employee.findMany({ where: { AND: [who(req, f), { joiningDate: { lte: toDbDate(f.to) } }] }, include: { department: true, designation: true, user: { select: { status: true } } }, orderBy: { fullName: 'asc' } })).filter((e) => by.has(e.id) || (!e.attendanceExempt && e.user.status !== 'ARCHIVED'));
+  const f = { ...all, status: undefined }, rows = await records(req, f), by = new Map(group(fromStart(rows, (await getSettings()).attendance.startDate), (r) => r.employeeId)), days = dateRange(f.from, f.to);
+  const staff = (await db.employee.findMany({ where: { AND: [who(req, f), { joiningDate: { lte: toDbDate(f.to) } }] }, include: { department: true, designation: true, user: { select: { status: true } } }, orderBy: { fullName: 'asc' } })).filter((e) => rows.some((r) => r.employeeId === e.id) || (!e.attendanceExempt && e.user.status !== 'ARCHIVED'));
   const free = await db.leaveRequest.findMany({ where: { status: 'APPROVED', startDate: { lte: toDbDate(f.to) }, endDate: { gte: toDbDate(f.from) }, leaveType: { name: { startsWith: 'Unpaid', mode: 'insensitive' } }, employeeId: { in: staff.map((e) => e.id) } } });
   const unpaidOn = (id: string, d: string) => free.some((l) => l.employeeId === id && fromDbDate(l.startDate) <= d && d <= fromDbDate(l.endDate));
   const list = await Promise.all(staff.map(async (e) => {
@@ -141,7 +141,7 @@ dashboard.get('/admin', can('attendance.view'), route(async (req) => {
     return d;
   });
   days.push({ date: today, attended: board.filter(attended).length, late: board.filter((b) => b.lateMinutes).length, absent: count('ABSENT'), leave: count('ON_LEAVE') });
-  const departments = group(board.filter((b) => !['HOLIDAY', 'WEEKLY_OFF', 'UNASSIGNED', 'DELETED'].includes(b.status)), (b) => b.department ?? 'No department').map(([name, l]) => ({ name, expected: l.length, attended: l.filter(attended).length })).sort((x, y) => x.name.localeCompare(y.name));
+  const departments = group(board.filter((b) => !['HOLIDAY', 'WEEKLY_OFF', 'UNASSIGNED', 'DELETED', 'NOT_STARTED'].includes(b.status)), (b) => b.department ?? 'No department').map(([name, l]) => ({ name, expected: l.length, attended: l.filter(attended).length })).sort((x, y) => x.name.localeCompare(y.name));
   const system = isSuper ? await (async () => {
     const since = localInstant(today, '00:00'), blocked = { createdAt: { gte: since }, type: { in: ['UNAUTHORIZED_DEVICE_ATTEMPT', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_NETWORK_ATTEMPT'] } };
     const [pendingDevices, unauthorized, sessions, networks, supers, alerts, activity, unassigned, logo] = await Promise.all([

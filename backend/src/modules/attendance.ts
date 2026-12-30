@@ -8,7 +8,7 @@ import type { AttendanceStatus, Employee } from '../generated/prisma/client.js';
 import { isCloud } from '../env.js';
 import { isAuthorizedIp } from '../lib/net.js';
 import { audit, notify, notifyAdmins, security } from '../lib/audit.js';
-import { addEvent, compute, currentState, dayBoard, isLate, lateAbsences, mark, payMonth, payPeriod, snapshot } from '../lib/attendance.js';
+import { addEvent, compute, currentState, dayBoard, fromStart, isLate, lateAbsences, mark, payMonth, payPeriod, snapshot } from '../lib/attendance.js';
 import { getSettings } from '../lib/settings.js';
 import { addDays, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { AppError, bad, conflict, forbidden, notFound } from '../lib/errors.js';
@@ -86,9 +86,9 @@ attendance.get('/mine', route(async (req) => {
   const days = [];
   for (let d = from; d <= to; d = addDays(d, 1)) { const p = plan(req.auth!.employee, d); days.push({ date: d, kind: p.kind, label: p.label }); }
   // Late arrivals count for the salary months that end in the months asked for, so some of them can lie before the first day shown. In the present month it is the salary month of today.
-  const { latesPerAbsent: per, payrollStartDay: start } = (await getSettings()).attendance, last = to >= localDate() && from <= localDate() ? payMonth(localDate(), start) : to.slice(0, 7), first = from.slice(0, 7) === to.slice(0, 7) ? last : from.slice(0, 7);
+  const { latesPerAbsent: per, payrollStartDay: start, startDate } = (await getSettings()).attendance, last = to >= localDate() && from <= localDate() ? payMonth(localDate(), start) : to.slice(0, 7), first = from.slice(0, 7) === to.slice(0, 7) ? last : from.slice(0, 7);
   const late = { from: payPeriod(first, start).from, to: payPeriod(last, start).to };
-  const list = (await db.attendanceRecord.findMany({ where: { employeeId: req.auth!.employee.id, lateMinutes: { gt: 0 }, date: { gte: toDbDate(late.from), lte: toDbDate(late.to) } } })).map((r) => ({ employeeId: r.employeeId, date: fromDbDate(r.date), status: r.status, lateMinutes: r.lateMinutes }));
+  const list = fromStart((await db.attendanceRecord.findMany({ where: { employeeId: req.auth!.employee.id, lateMinutes: { gt: 0 }, date: { gte: toDbDate(late.from), lte: toDbDate(late.to) } } })).map((r) => ({ employeeId: r.employeeId, date: fromDbDate(r.date), status: r.status, lateMinutes: r.lateMinutes })), startDate);
   return { records: rows.map(recordView), summary: { ...summarize(rows), latesPerAbsent: per, countedLates: list.filter(isLate).length, lateAbsences: lateAbsences(list, per, start), lateFrom: late.from, lateTo: late.to }, days };
 }));
 

@@ -43,6 +43,8 @@ export const settingsSchema = z.object({
     latesPerAbsent: z.number().int().min(0).max(31).default(3),
     /** The salary month starts on this day and is named after the month it ends in: 26 means 26 January to 25 February for February. 1 is the calendar month. */
     payrollStartDay: z.number().int().min(1).max(28).default(26),
+    /** Attendance counts from this day. Before it nobody is absent, and a day with a check-in is a plain working day. Empty: from the joining date. */
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a valid date').nullable().default(null),
     allowOffDayAttendance: z.boolean().default(true),
     checkoutReminderMinutes: z.number().int().min(5).max(240).default(15),
   }).prefault({}),

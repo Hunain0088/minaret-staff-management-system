@@ -76,7 +76,7 @@ export const longDate = (iso: string) => { const f = (o: Intl.DateTimeFormatOpti
 export const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const monthName = (ym: string) => new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${ym}-01T00:00:00Z`));
 export const monthEnd = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
-const WORDS: Record<string, string> = { GRACE: 'Grace period', NOT_YET: 'Not in yet', UNASSIGNED: 'No shift', PENDING: 'Pending', IT: 'IT', MISSING_CHECKOUT: 'No check-out', MFA: 'MFA', ADMIN: 'School Administration', SUPER_ADMIN: 'Super Administrator' };
+const WORDS: Record<string, string> = { GRACE: 'Grace period', NOT_YET: 'Not in yet', UNASSIGNED: 'No shift', NOT_STARTED: 'Not counted yet', PENDING: 'Pending', IT: 'IT', MISSING_CHECKOUT: 'No check-out', MFA: 'MFA', ADMIN: 'School Administration', SUPER_ADMIN: 'Super Administrator' };
 export const label = (s?: string | null) => (!s ? '' : WORDS[s] ?? s.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()).replace(/\bmfa\b/i, 'MFA'));
 export const CATEGORIES: [string, string][] = [['TEACHER', 'Teacher'], ['COORDINATOR', 'Coordinator'], ['ACCOUNTANT', 'Accountant'], ['RECEPTION', 'Reception staff'], ['ADMINISTRATIVE', 'Administrative staff'], ['IT', 'IT staff'], ['SECURITY', 'Security staff'], ['SUPPORT', 'Support staff'], ['OTHER', 'Other']];
 export const categoryName = (c?: string | null) => CATEGORIES.find(([k]) => k === c)?.[1] ?? 'Staff';
