@@ -5,7 +5,7 @@ export interface ShiftSnapshot {
   shiftId: string; shiftName: string; versionId: string; startTime: string; endTime: string; graceMinutes: number; earlyLeaveMinutes: number;
   minWorkMinutes: number; halfDayMinutes: number; checkInOpensMinutes: number; checkOutClosesMinutes: number; workingDays: number[];
   /** HH:MM, from the department. Missing in days recorded before this rule existed. */
-  halfDayAfter?: string | null;
+  halfDayAfter?: string | null; absentAfter?: string | null;
   /** Only with `regularOnly`, where the start and end are those of the other days. */
   fridayStart?: string | null; fridayEnd?: string | null;
 }
@@ -25,11 +25,14 @@ export function shiftWindow(date: string, s: ShiftSnapshot) {
 }
 
 /** The moment after which a check-in is a half day. A time that is not later than the start of the shift does not fit it and is left out. */
-export function halfDayFrom(date: string, s: ShiftSnapshot) {
-  if (!s.halfDayAfter) return null;
-  const { start, end } = shiftWindow(date, s), at = localInstant(isOvernight(s) && s.halfDayAfter < s.startTime ? addDays(date, 1) : date, s.halfDayAfter);
+function cutoff(date: string, s: ShiftSnapshot, clock?: string | null) {
+  if (!clock) return null;
+  const { start, end } = shiftWindow(date, s), at = localInstant(isOvernight(s) && clock < s.startTime ? addDays(date, 1) : date, clock);
   return at > start && at < end ? new Date(Math.max(at.getTime(), start.getTime() + s.graceMinutes * 60_000)) : null;
 }
+export const halfDayFrom = (date: string, s: ShiftSnapshot) => cutoff(date, s, s.halfDayAfter);
+/** The moment after which a check-in still is recorded, but the day counts as absent. */
+export const absentFrom = (date: string, s: ShiftSnapshot) => cutoff(date, s, s.absentAfter);
 
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 interface Hours { startTime: string; endTime: string; fridayStart: string | null; fridayEnd: string | null; minWorkMinutes: number; halfDayMinutes: number }
@@ -54,9 +57,9 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
     }),
     tx.holiday.findMany({ where: { startDate: { lte: t }, endDate: { gte: f } } }),
     tx.leaveRequest.findMany({ where: { status: 'APPROVED', startDate: { lte: t }, endDate: { gte: f } }, include: { leaveType: true } }),
-    tx.department.findMany({ where: { halfDayAfter: { not: null } }, select: { id: true, halfDayAfter: true } }),
+    tx.department.findMany({ where: { OR: [{ halfDayAfter: { not: null } }, { absentAfter: { not: null } }] }, select: { id: true, halfDayAfter: true, absentAfter: true } }),
   ]);
-  const halfDay = new Map(departments.map((d) => [d.id, d.halfDayAfter]));
+  const cutoffs = new Map(departments.map((d) => [d.id, d]));
   const rank = (a: (typeof assignments)[number]) => (a.kind === 'TEMPORARY' ? 0 : 3) + { EMPLOYEE: 0, DEPARTMENT: 1, ALL: 2 }[a.scope];
   const sorted = assignments.map((a) => ({ ...a, from: fromDbDate(a.effectiveFrom), to: a.effectiveTo ? fromDbDate(a.effectiveTo) : '9999-12-31' })).sort((a, b) => rank(a) - rank(b));
 
@@ -71,7 +74,7 @@ export async function loadSchedule(from: string, to: string, tx: Tx = db, regula
         shiftId: a.shiftId, shiftName: a.shift.name, versionId: v.id, ...(regularOnly ? { startTime: v.startTime, endTime: v.endTime, minWorkMinutes: v.minWorkMinutes, halfDayMinutes: v.halfDayMinutes, fridayStart: v.fridayStart, fridayEnd: v.fridayEnd } : hoursOn(date, v)), graceMinutes: e.graceMinutes ?? v.graceMinutes,
         earlyLeaveMinutes: v.earlyLeaveMinutes,
         checkInOpensMinutes: v.checkInOpensMinutes, checkOutClosesMinutes: v.checkOutClosesMinutes, workingDays: e.workingDays.length ? e.workingDays : v.workingDays,
-        halfDayAfter: (e.departmentId && halfDay.get(e.departmentId)) || null,
+        halfDayAfter: (e.departmentId && cutoffs.get(e.departmentId)?.halfDayAfter) || null, absentAfter: (e.departmentId && cutoffs.get(e.departmentId)?.absentAfter) || null,
       };
       break;
     }

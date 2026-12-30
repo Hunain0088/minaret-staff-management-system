@@ -7,12 +7,13 @@ import type { AttendanceStatus, Employee } from '../generated/prisma/client.js';
 import { isCloud } from '../env.js';
 import { isAuthorizedIp } from '../lib/net.js';
 import { audit, notify, notifyAdmins, security } from '../lib/audit.js';
-import { addEvent, compute, currentState, dayBoard, mark, snapshot } from '../lib/attendance.js';
+import { addEvent, compute, currentState, dayBoard, isLate, lateAbsences, mark, snapshot } from '../lib/attendance.js';
+import { getSettings } from '../lib/settings.js';
 import { addDays, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { AppError, bad, conflict, forbidden, notFound } from '../lib/errors.js';
 import { redact } from '../lib/audit.js';
 import { SUPER } from '../lib/permissions.js';
-import { halfDayFrom, loadSchedule, shiftWindow, type ShiftSnapshot } from '../lib/schedule.js';
+import { absentFrom, halfDayFrom, loadSchedule, shiftWindow, type ShiftSnapshot } from '../lib/schedule.js';
 import { body, can, filesOnlyForAdmins, id, inScope, once, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, zTime } from '../middleware/http.js';
 import { assertionOptions, verifyAssertion, zProof } from './auth.js';
 
@@ -49,7 +50,7 @@ attendance.get('/today', route(async (req) => {
   if (away) { if (s.canCheckIn) { s.canCheckIn = false; s.checkInReason = away; } if (s.canCheckOut) { s.canCheckOut = false; s.checkOutReason = away; } }
   const shift = (s.record?.shiftSnapshot as ShiftSnapshot | null) ?? s.plan.shift;
   return {
-    serverTime: now(), date: s.date, day: s.plan.kind, dayLabel: s.plan.label, shift: shift && { name: shift.shiftName, startTime: shift.startTime, endTime: shift.endTime, graceMinutes: shift.graceMinutes, halfDayFrom: halfDayFrom(s.date, shift) },
+    serverTime: now(), date: s.date, day: s.plan.kind, dayLabel: s.plan.label, shift: shift && { name: shift.shiftName, startTime: shift.startTime, endTime: shift.endTime, graceMinutes: shift.graceMinutes, halfDayFrom: halfDayFrom(s.date, shift), absentFrom: absentFrom(s.date, shift) },
     record: s.record && recordView(s.record), canCheckIn: s.canCheckIn, checkInReason: s.checkInReason, canCheckOut: s.canCheckOut, checkOutReason: s.checkOutReason,
     networkAuthorized: !away, deviceRegistered: true, deviceLabel: req.auth!.device!.label,
   };
@@ -83,7 +84,8 @@ attendance.get('/mine', route(async (req) => {
   const plan = await loadSchedule(from, to);
   const days = [];
   for (let d = from; d <= to; d = addDays(d, 1)) { const p = plan(req.auth!.employee, d); days.push({ date: d, kind: p.kind, label: p.label }); }
-  return { records: rows.map(recordView), summary: summarize(rows), days };
+  const per = (await getSettings()).attendance.latesPerAbsent, list = rows.map((r) => ({ employeeId: r.employeeId, date: fromDbDate(r.date), status: r.status, lateMinutes: r.lateMinutes }));
+  return { records: rows.map(recordView), summary: { ...summarize(rows), latesPerAbsent: per, countedLates: list.filter(isLate).length, lateAbsences: lateAbsences(list, per) }, days };
 }));
 
 /** The own attendance as an Excel file. */

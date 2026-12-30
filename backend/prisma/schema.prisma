@@ -225,6 +225,8 @@ model Department {
   active           Boolean               @default(true)
   /// HH:MM. A check-in after this time is a half day. Empty: no such rule.
   halfDayAfter     String?
+  /// HH:MM. A check-in after this time is an absent day. Empty: no such rule.
+  absentAfter      String?
   createdAt        DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime              @updatedAt @db.Timestamptz(3)
   employees        Employee[]
@@ -364,6 +366,8 @@ model LeaveRule {
   departmentId String     @db.Uuid
   days         Int?
   allowed      Boolean    @default(true)
+  /// In proportion to the months of the year since joining.
+  prorated     Boolean    @default(false)
   leaveType    LeaveType  @relation(fields: [leaveTypeId], references: [id])
   department   Department @relation(fields: [departmentId], references: [id])
 

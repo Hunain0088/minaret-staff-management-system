@@ -4,17 +4,17 @@ import { addDays, dateRange, formatIsoDate, formatTime, fromDbDate, localDate, m
 import { AppError } from './errors.js';
 import { notify, notifyAdmins, redact } from './audit.js';
 import { getSettings, getState, setState } from './settings.js';
-import { halfDayFrom, loadSchedule, shiftWindow, type DayPlan, type SchedulableEmployee, type ShiftSnapshot } from './schedule.js';
+import { absentFrom, halfDayFrom, loadSchedule, shiftWindow, type DayPlan, type SchedulableEmployee, type ShiftSnapshot } from './schedule.js';
 
 export interface Computed { status: AttendanceStatus; workedMinutes: number; lateMinutes: number; earlyMinutes: number }
 
 /**
  * Works out the status of a day from its times and the shift rules that applied.
- * HALF_DAY > EARLY_DEPARTURE > LATE > PRESENT. Late and early minutes are always kept, whatever the headline status is.
+ * ABSENT (checked in after the last time of the department) > HALF_DAY > EARLY_DEPARTURE > LATE > PRESENT. Late and early minutes are always kept, whatever the headline status is.
  */
 export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date, checkOut: Date | null, o: { offDay?: boolean; closed?: boolean } = {}): Computed {
   const workedMinutes = checkOut ? Math.max(0, minutesBetween(checkIn, checkOut)) : 0;
-  let lateMinutes = 0, earlyMinutes = 0, half = false;
+  let lateMinutes = 0, earlyMinutes = 0, half = false, gone = false;
   if (shift && !o.offDay) {
     const { start, end } = shiftWindow(date, shift);
     const late = minutesBetween(start, checkIn);
@@ -22,12 +22,15 @@ export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date
     const from = halfDayFrom(date, shift);
     // Counted in whole minutes, like the grace period: 09:00:40 is still 09:00.
     half = !!from && minutesBetween(from, checkIn) > 0;
+    const last = absentFrom(date, shift);
+    gone = !!last && minutesBetween(last, checkIn) > 0;
     if (checkOut && checkOut < end) {
       const early = Math.ceil((end.getTime() - checkOut.getTime()) / 60_000);
       if (early > shift.earlyLeaveMinutes) earlyMinutes = early;
     }
   }
   const base = { workedMinutes, lateMinutes, earlyMinutes };
+  if (gone) return { ...base, status: 'ABSENT' };
   if (!checkOut && o.closed) return { ...base, status: 'MISSING_CHECKOUT' };
   if (half) return { ...base, status: 'HALF_DAY' };
   if (checkOut && shift && !o.offDay) {
@@ -35,6 +38,17 @@ export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date
     if (earlyMinutes > 0 || workedMinutes < shift.minWorkMinutes) return { ...base, status: 'EARLY_DEPARTURE' };
   }
   return { ...base, status: lateMinutes > 0 ? 'LATE' : 'PRESENT' };
+}
+
+const NOT_LATE: AttendanceStatus[] = ['HALF_DAY', 'ABSENT', 'ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'];
+/** A late arrival that counts towards an absent day. A day that already lost a half or the whole of it is not punished twice. */
+export const isLate = (r: { status: AttendanceStatus; lateMinutes: number }) => r.lateMinutes > 0 && !NOT_LATE.includes(r.status);
+/** So many late arrivals in one calendar month make one absent day. Counted for each person and month by itself; 0 switches it off. */
+export function lateAbsences(rows: { employeeId: string; date: string; status: AttendanceStatus; lateMinutes: number }[], per: number) {
+  if (!per) return 0;
+  const n = new Map<string, number>();
+  for (const r of rows) if (isLate(r)) { const k = `${r.employeeId}|${r.date.slice(0, 7)}`; n.set(k, (n.get(k) ?? 0) + 1); }
+  return [...n.values()].reduce((s, x) => s + Math.floor(x / per), 0);
 }
 
 export const snapshot = (r: AttendanceRecord) => ({
@@ -119,13 +133,21 @@ export async function mark(e: Emp, action: 'CHECK_IN' | 'CHECK_OUT', ctx: { user
     await addEvent(tx, r, action, { previous, actorUserId: ctx.userId, deviceId: ctx.deviceId, ip: ctx.ip, key: ctx.key });
     const inn = action === 'CHECK_IN';
     await notify(ctx.userId, { type: action, title: inn ? 'Checked in' : 'Checked out', body: `Recorded at ${formatTime(at)} on ${formatIsoDate(s.date)}.`, link: '/me/attendance' }, tx);
-    if (inn && r.lateMinutes) await notify(ctx.userId, { type: 'LATE_ARRIVAL', title: 'Late arrival', body: `You checked in ${r.lateMinutes} minutes after your shift started.${r.status === 'HALF_DAY' ? ' The day counts as a half day.' : ''}`, link: '/me/attendance' }, tx);
+    const lost = r.status === 'ABSENT' ? ' It is too late for today: the day counts as absent.' : r.status === 'HALF_DAY' ? ' The day counts as a half day.' : inn && isLate(r) ? await lateWarning(tx, e.id, s.date) : '';
+    if (inn && r.lateMinutes) await notify(ctx.userId, { type: 'LATE_ARRIVAL', title: 'Late arrival', body: `You checked in ${r.lateMinutes} minutes after your shift started.${lost}`, link: '/me/attendance' }, tx);
     return r;
   });
   try { return await run(); } catch (err) {
     if (isConflict(err)) throw new AppError(409, 'DUPLICATE_REQUEST', 'This attendance action was already recorded.');
     throw err;
   }
+}
+
+/** Tells the person where they stand with the late arrivals of this month. */
+async function lateWarning(tx: Tx, employeeId: string, date: string) {
+  const per = (await getSettings()).attendance.latesPerAbsent; if (!per) return '';
+  const rows = await tx.attendanceRecord.findMany({ where: { employeeId, lateMinutes: { gt: 0 }, date: { gte: toDbDate(`${date.slice(0, 7)}-01`), lte: toDbDate(date) } }, select: { status: true, lateMinutes: true } }), n = rows.filter(isLate).length;
+  return n % per ? ` Late arrivals this month: ${n}. Every ${per} count as one absent day.` : ` This is late arrival ${n} this month, and every ${per} count as one absent day.`;
 }
 
 const STATUS_FOR: Record<string, AttendanceStatus> = { WORKING: 'ABSENT', ON_LEAVE: 'ON_LEAVE', HOLIDAY: 'HOLIDAY', WEEKLY_OFF: 'WEEKLY_OFF' };

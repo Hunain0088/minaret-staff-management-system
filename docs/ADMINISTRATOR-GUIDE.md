@@ -27,6 +27,12 @@ Nobody can approve their own leave or correction. The other administrator must d
 
 **Grace time.** Shift Management > **Grace time** sets the minutes after the start that still count as on time, for every shift at once or each one apart, from tomorrow or from today. Whoever has already checked in keeps the result of that moment. The part **Each person** sets the minutes for one person alone; the same field is on **Add employee** and under **Edit** on the profile. Empty means as the shift. A person with an own grace time keeps it when the shift changes.
 
+**Absent after a certain time.** Departments > **Edit** > **Absent after**. A later check-in is still recorded with its time, but the day counts as absent.
+
+**Late arrivals become absent days.** Settings > Attendance. Three in one calendar month count as one absent day; 0 switches it off. Half days and absent days are not counted again. The monthly and the department report show **Absent for late** and **Total absent**. The day itself keeps the status Late.
+
+**Leave in proportion.** Leave Management > Leave by department > the box under the number of days. Whoever joins during the year gets one twelfth for each month from joining to December.
+
 **Friday.** Under the check-in and check-out time of a person, a department or a shift, switch on **Different times on Friday**. Late, grace time and check-out then follow the Friday times. A person with own times has an own Friday too and does not take over the Friday of the department.
 
 **Half day after a certain time.** Departments > **Edit** > **Half day after**. Whoever checks in after that time gets a half day, even when the person stays until the end. Exactly that minute still counts as late only. Empty switches it off. Days already recorded do not change. Leaving with too few working hours is a half day as before.

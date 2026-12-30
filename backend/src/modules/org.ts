@@ -10,6 +10,8 @@ import { loadSchedule } from '../lib/schedule.js';
 import { setTiming, timingOf, zClock, zGrace, zTiming, type Timing } from '../lib/timing.js';
 import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zTime } from '../middleware/http.js';
 
+/** Left out: stays as it is. Empty: no such rule. */
+const zCutoff = z.preprocess((v) => (v === '' ? null : v), zClock.nullish());
 export const org = Router();
 org.use(requireUser);
 const NOBODY = '00000000-0000-0000-0000-000000000000';
@@ -25,15 +27,16 @@ for (const [path, model, entity] of [['departments', 'department', 'Department']
     const rows = await t.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { employees: { where: { user: { status: 'ACTIVE' } } } } } } });
     const vis = req.auth!.departments, times = new Map<string, Timing | null>();
     if (model === 'department') for (const d of rows) times.set(d.id, await timingOf(db, { id: NOBODY, departmentId: d.id, workingDays: [] }));
-    return rows.filter((r) => model !== 'department' || vis === 'ALL' || vis.includes(r.id) || req.auth!.employee.departmentId === r.id).map((r) => ({ id: r.id, name: r.name, active: r.active, employees: r._count.employees, ...(model === 'department' ? { timing: times.get(r.id) ?? null, halfDayAfter: r.halfDayAfter } : {}) }));
+    return rows.filter((r) => model !== 'department' || vis === 'ALL' || vis.includes(r.id) || req.auth!.employee.departmentId === r.id).map((r) => ({ id: r.id, name: r.name, active: r.active, employees: r._count.employees, ...(model === 'department' ? { timing: times.get(r.id) ?? null, halfDayAfter: r.halfDayAfter, absentAfter: r.absentAfter } : {}) }));
   }));
   const save = async (req: Request, rid?: string) => {
-    const { timing, halfDayAfter, ...name } = body(req, zNamed.extend({ timing: zTiming, halfDayAfter: z.preprocess((v) => (v === '' ? null : v), zClock.nullish()) })), b = model === 'department' && halfDayAfter !== undefined ? { ...name, halfDayAfter } : name;
+    const { timing, halfDayAfter, absentAfter, ...name } = body(req, zNamed.extend({ timing: zTiming, halfDayAfter: zCutoff, absentAfter: zCutoff })), b = model === 'department' ? { ...name, ...(halfDayAfter !== undefined ? { halfDayAfter } : {}), ...(absentAfter !== undefined ? { absentAfter } : {}) } : name;
     try {
       return await db.$transaction(async (tx) => {
-        if (halfDayAfter && model === 'department') {
+        if ((halfDayAfter || absentAfter) && model === 'department') {
           const t = timing ?? (rid ? await timingOf(tx, { id: NOBODY, departmentId: rid, workingDays: [] }) : null);
-          if (t && t.endTime > t.startTime && (halfDayAfter <= t.startTime || halfDayAfter >= t.endTime)) throw bad('Half day after: choose a time between check-in and check-out.');
+          for (const [title, c] of [['Half day after', halfDayAfter], ['Absent after', absentAfter]] as const) if (c && t && t.endTime > t.startTime && (c <= t.startTime || c >= t.endTime)) throw bad(`${title}: choose a time between check-in and check-out.`);
+          if (halfDayAfter && absentAfter && t && t.endTime > t.startTime && absentAfter <= halfDayAfter) throw bad('Absent after: choose a time later than the half day.');
         }
         const m = tx[model] as typeof db.department, r = rid ? await m.update({ where: { id: rid }, data: b }) : await m.create({ data: b });
         await audit(req, { action: `${entity.toUpperCase()}_${rid ? 'UPDATED' : 'CREATED'}`, entity, entityId: r.id, detail: b }, tx);

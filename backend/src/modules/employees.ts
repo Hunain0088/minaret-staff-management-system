@@ -1,3 +1,4 @@
+import { joiningChanged } from './leaves.js';
 import { DEVELOPER } from '../lib/features.js';
 import { Router, type Request, type RequestHandler } from 'express';
 import { parse } from 'csv-parse/sync';
@@ -224,6 +225,7 @@ employees.put('/:id', can('employees.edit'), route(async (req) => {
   if (req.auth!.departments !== 'ALL' && !req.auth!.departments.includes(b.departmentId ?? '')) throw forbidden('You cannot move an employee to a department you are not authorized for.');
   await db.$transaction(async (tx) => {
     await tx.employee.update({ where: { id: old.id }, data: { ...b, joiningDate: toDbDate(b.joiningDate) } });
+    if (fromDbDate(old.joiningDate) !== b.joiningDate) await joiningChanged(tx, { ...old, departmentId: b.departmentId ?? null }, toDbDate(b.joiningDate));
     if (timing && !b.attendanceExempt) await setTiming(tx, req, { employee: { id: old.id, employeeCode: old.employeeCode, departmentId: b.departmentId, workingDays: b.workingDays } }, timing);
   });
   const before: Record<string, unknown> = { ...old, joiningDate: fromDbDate(old.joiningDate) };

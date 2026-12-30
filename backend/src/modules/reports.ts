@@ -3,7 +3,8 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { db, Prisma } from '../db.js';
 import { audit } from '../lib/audit.js';
-import { dayBoard } from '../lib/attendance.js';
+import { dayBoard, lateAbsences } from '../lib/attendance.js';
+import { getSettings } from '../lib/settings.js';
 import { addDays, clockHealth, dateRange, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { bad, forbidden, notFound } from '../lib/errors.js';
 import { sendTable, type Column } from '../lib/export.js';
@@ -18,7 +19,7 @@ const C: Record<string, Column> = {
   late: { key: 'lateMinutes', label: 'Late by', type: 'minutes' }, early: { key: 'earlyMinutes', label: 'Left early by', type: 'minutes' }, status: { key: 'status', label: 'Status', type: 'enum' }, note: { key: 'note', label: 'Note', width: 1.3 },
 };
 const n = (key: string, label: string): Column => ({ key, label, type: 'number', width: 0.8 });
-const SUMMARY = [n('present', 'Present'), n('late', 'Late'), n('early', 'Left early'), n('half', 'Half day'), n('missing', 'No check-out'), n('absent', 'Absent'), n('leave', 'Leave'), { ...C.worked, label: 'Hours worked' }, { key: 'rate', label: 'Attendance' }];
+const SUMMARY = [n('present', 'Present'), n('late', 'Late'), n('early', 'Left early'), n('half', 'Half day'), n('missing', 'No check-out'), n('absent', 'Absent'), n('byLate', 'Absent for late'), n('absentAll', 'Total absent'), n('leave', 'Leave'), { ...C.worked, label: 'Hours worked' }, { key: 'rate', label: 'Attendance' }];
 const zFilter = z.object({ from: zDate, to: zDate, departmentId: uuid.optional(), employeeId: uuid.optional(), status: zStatus.optional(), q: z.string().max(80).optional(), format: z.enum(['json', 'csv', 'xlsx', 'pdf']).default('json') })
   .refine((v) => v.from <= v.to, { path: ['to'], message: 'End date must be on or after the start date' }).refine((v) => addDays(v.from, 400) >= v.to, { path: ['to'], message: 'Choose at most 400 days' });
 type Filter = z.infer<typeof zFilter>;
@@ -32,13 +33,14 @@ async function records(req: Request, f: Filter, where: Prisma.AttendanceRecordWh
   return rows.map((r) => ({ ...person(r.employee), employeeId: r.employeeId, date: fromDbDate(r.date), shift: (r.shiftSnapshot as any)?.shiftName ?? '', checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, workedMinutes: r.workedMinutes, lateMinutes: r.lateMinutes, earlyMinutes: r.earlyMinutes, status: r.status, note: r.note ?? '' }));
 }
 type Rec = Awaited<ReturnType<typeof records>>[number];
-function totals(rows: Rec[]) {
+async function totals(rows: Rec[]) {
+  const byLate = lateAbsences(rows, (await getSettings()).attendance.latesPerAbsent);
   const { counts: c, workedMinutes, lateDays } = summarize(rows as never);
   const attended = c.PRESENT + c.LATE + c.EARLY_DEPARTURE + c.HALF_DAY + c.MISSING_CHECKOUT, expected = attended + c.ABSENT;
-  return { present: attended, late: lateDays, early: rows.filter((r) => r.earlyMinutes > 0).length, half: c.HALF_DAY, missing: c.MISSING_CHECKOUT, absent: c.ABSENT, leave: c.ON_LEAVE, workedMinutes, rate: expected ? `${Math.round((attended / expected) * 100)}%` : '' };
+  return { present: attended, late: lateDays, early: rows.filter((r) => r.earlyMinutes > 0).length, half: c.HALF_DAY, missing: c.MISSING_CHECKOUT, absent: c.ABSENT, byLate, absentAll: c.ABSENT + byLate, leave: c.ON_LEAVE, workedMinutes, rate: expected ? `${Math.round((attended / expected) * 100)}%` : '' };
 }
 const group = <T,>(rows: T[], key: (r: T) => string) => { const m = new Map<string, T[]>(); for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), r]); return [...m]; };
-const perEmployee = (rows: Rec[]) => group(rows, (r) => r.employeeId).map(([, l]) => ({ ...person({ ...l[0], department: { name: l[0].department } }), ...totals(l) })).sort((a, b) => a.fullName.localeCompare(b.fullName));
+const perEmployee = async (rows: Rec[]) => (await Promise.all(group(rows, (r) => r.employeeId).map(async ([, l]) => ({ ...person({ ...l[0], department: { name: l[0].department } }), ...(await totals(l)) })))).sort((a, b) => a.fullName.localeCompare(b.fullName));
 
 interface Def { title: string; permission?: string; description: string; run: (req: Request, f: Filter) => Promise<Result> }
 const detail = [C.date, C.code, C.name, C.dep, C.shift, C.in, C.out, C.worked, C.status];
@@ -46,14 +48,14 @@ export const REPORTS: Record<string, Def> = {
   daily: { title: 'Daily Attendance Report', description: 'Every employee, one row per day', run: async (req, f) => ({ columns: [...detail, C.note], rows: await records(req, f) }) },
   weekly: { title: 'Weekly Attendance Report', description: 'Totals per employee for each week', run: async (req, f) => {
     const rows = await records(req, f), monday = (d: string) => addDays(d, 1 - (toDbDate(d).getUTCDay() || 7));
-    return { columns: [{ key: 'week', label: 'Week starting', type: 'date', width: 1.2 }, C.code, C.name, C.dep, ...SUMMARY], rows: group(rows, (r) => monday(r.date)).sort().flatMap(([week, l]) => perEmployee(l).map((r) => ({ week, ...r }))) };
+    return { columns: [{ key: 'week', label: 'Week starting', type: 'date', width: 1.2 }, C.code, C.name, C.dep, ...SUMMARY.filter((c) => !['byLate', 'absentAll'].includes(c.key))], rows: (await Promise.all(group(rows, (r) => monday(r.date)).sort().map(async ([week, l]) => (await perEmployee(l)).map((r) => ({ week, ...r }))))).flat() };
   } },
-  monthly: { title: 'Monthly Attendance Report', description: 'Totals per employee for each month', run: async (req, f) => ({ columns: [{ key: 'month', label: 'Month' }, C.code, C.name, C.dep, ...SUMMARY], rows: group(await records(req, f), (r) => r.date.slice(0, 7)).sort().flatMap(([m, l]) => perEmployee(l).map((r) => ({ month: `${m.slice(5)}/${m.slice(0, 4)}`, ...r }))) }) },
+  monthly: { title: 'Monthly Attendance Report', description: 'Totals per employee for each month', run: async (req, f) => ({ columns: [{ key: 'month', label: 'Month' }, C.code, C.name, C.dep, ...SUMMARY], rows: (await Promise.all(group(await records(req, f), (r) => r.date.slice(0, 7)).sort().map(async ([m, l]) => (await perEmployee(l)).map((r) => ({ month: `${m.slice(5)}/${m.slice(0, 4)}`, ...r }))))).flat() }) },
   employee: { title: 'Individual Employee Report', description: 'One employee, day by day', run: async (req, f) => { if (!f.employeeId) throw bad('Choose an employee for this report.'); await scopedEmployee(req, f.employeeId); return { columns: [C.date, C.shift, C.in, C.out, C.worked, C.late, C.early, C.status, C.note], rows: await records(req, f) }; } },
-  department: { title: 'Department Attendance Report', description: 'Totals per department', run: async (req, f) => ({ columns: [C.dep, n('employees', 'Employees'), ...SUMMARY], rows: group(await records(req, f), (r) => r.department || 'No department').sort().map(([department, l]) => ({ department, employees: new Set(l.map((r) => r.employeeId)).size, ...totals(l) })) }) },
+  department: { title: 'Department Attendance Report', description: 'Totals per department', run: async (req, f) => ({ columns: [C.dep, n('employees', 'Employees'), ...SUMMARY], rows: await Promise.all(group(await records(req, f), (r) => r.department || 'No department').sort().map(async ([department, l]) => ({ department, employees: new Set(l.map((r) => r.employeeId)).size, ...(await totals(l)) }))) }) },
   late: { title: 'Late Arrival Report', description: 'Check-ins after the grace period', run: async (req, f) => ({ columns: [C.date, C.code, C.name, C.dep, C.shift, C.in, C.late], rows: await records(req, f, { lateMinutes: { gt: 0 } }) }) },
   early: { title: 'Early Departure Report', description: 'Check-outs before the shift ended', run: async (req, f) => ({ columns: [C.date, C.code, C.name, C.dep, C.shift, C.out, C.early, C.worked], rows: await records(req, f, { earlyMinutes: { gt: 0 } }) }) },
-  absent: { title: 'Absentee Report', description: 'Working days with no attendance or leave', run: async (req, f) => ({ columns: [C.date, C.code, C.name, C.dep, C.shift], rows: await records(req, f, { status: 'ABSENT' }) }) },
+  absent: { title: 'Absentee Report', description: 'Working days with no attendance or leave, or with a check-in that was too late', run: async (req, f) => ({ columns: [C.date, C.code, C.name, C.dep, C.shift, C.in], rows: await records(req, f, { status: 'ABSENT' }) }) },
   hours: { title: 'Working Hours Report', description: 'Hours worked per employee', run: async (req, f) => ({ columns: [C.code, C.name, C.dep, n('days', 'Days worked'), { ...C.worked, label: 'Total hours' }, { key: 'average', label: 'Average per day', type: 'minutes' }], rows: group((await records(req, f)).filter((r) => r.checkOutAt), (r) => r.employeeId).map(([, l]) => { const w = l.reduce((s, r) => s + r.workedMinutes, 0); return { employeeCode: l[0].employeeCode, fullName: l[0].fullName, department: l[0].department, days: l.length, workedMinutes: w, average: Math.round(w / l.length) }; }).sort((a, b) => a.fullName.localeCompare(b.fullName)) }) },
   leave: { title: 'Leave Report', description: 'Leave requests in the period', run: async (req, f) => ({ columns: [C.code, C.name, C.dep, { key: 'type', label: 'Leave type', width: 1.3 }, { key: 'start', label: 'From', type: 'date' }, { key: 'end', label: 'To', type: 'date' }, n('days', 'Days'), C.status, { key: 'reason', label: 'Reason', width: 2 }],
     rows: (await db.leaveRequest.findMany({ where: { startDate: { lte: toDbDate(f.to) }, endDate: { gte: toDbDate(f.from) }, employee: who(req, f) }, include: { leaveType: true, employee: { include: { department: true } } }, orderBy: { startDate: 'asc' } })).map((l) => ({ ...person(l.employee), type: l.leaveType.name, start: fromDbDate(l.startDate), end: fromDbDate(l.endDate), days: l.days, status: l.status, reason: l.reason })) }) },
@@ -110,7 +112,7 @@ dashboard.get('/admin', can('attendance.view'), route(async (req) => {
     db.leaveRequest.count({ where: { status: 'PENDING', employee: scope } }),
     db.attendanceCorrectionRequest.count({ where: { status: 'PENDING', employee: scope } }),
   ]);
-  const count = (...s: string[]) => board.filter((b) => s.includes(b.status)).length, attended = (b: (typeof board)[number]) => !!b.checkInAt;
+  const count = (...s: string[]) => board.filter((b) => s.includes(b.status)).length, attended = (b: (typeof board)[number]) => !!b.checkInAt && b.status !== 'ABSENT';
   const bucket = (s: string) => (['PRESENT', 'LATE', 'EARLY_DEPARTURE', 'HALF_DAY', 'MISSING_CHECKOUT'].includes(s) ? 'attended' : s === 'ABSENT' ? 'absent' : s === 'ON_LEAVE' ? 'leave' : null);
   const days = dateRange(from, addDays(today, -1)).map((date) => {
     const d = { date, attended: 0, late: 0, absent: 0, leave: 0 };
