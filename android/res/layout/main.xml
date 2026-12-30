@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/white">
+  <LinearLayout android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/white" android:clickable="true" android:gravity="center" android:orientation="vertical" android:padding="32dp">
+    <ImageView android:layout_width="260dp" android:layout_height="130dp" android:contentDescription="@string/app_name" android:scaleType="fitCenter" android:src="@drawable/logo" />
+    <ProgressBar android:id="@+id/progress" android:layout_width="36dp" android:layout_height="36dp" android:layout_marginTop="28dp" android:indeterminateTint="@color/gold" />
+    <LinearLayout android:id="@+id/offline" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="28dp" android:gravity="center_horizontal" android:orientation="vertical" android:visibility="gone">
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:text="@string/offline_title" android:textColor="@color/navy" android:textSize="20sp" android:textStyle="bold" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center" android:text="@string/offline_text" android:textColor="@color/muted" android:textSize="16sp" />
+      <Button android:id="@+id/retry" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="24dp" android:background="@drawable/button" android:text="@string/retry" android:textAllCaps="false" android:textColor="@color/white" android:textSize="16sp" />
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

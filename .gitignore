@@ -24,3 +24,8 @@ incoming/
 *.zip
 pgsql/
 .DS_Store
+
+# Signing key of the Android app
+*.jks
+*.keystore
+*.apk
