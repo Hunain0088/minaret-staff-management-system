@@ -46,14 +46,25 @@ function judge(date: string, shift: ShiftSnapshot | null, checkIn: Date, checkOu
   return { ...base, status: lateMinutes > 0 ? 'LATE' : 'PRESENT' };
 }
 
+/** The salary month a day belongs to, as YYYY-MM: the month in which the period ends. */
+export function payMonth(date: string, startDay: number) {
+  const [y, m, d] = date.split('-').map(Number);
+  return startDay > 1 && d >= startDay ? new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7) : date.slice(0, 7);
+}
+/** First and last day of a salary month. */
+export function payPeriod(month: string, startDay: number) {
+  const [y, m] = month.split('-').map(Number), iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return startDay > 1 ? { from: iso(Date.UTC(y, m - 2, startDay)), to: iso(Date.UTC(y, m - 1, startDay - 1)) } : { from: `${month}-01`, to: iso(Date.UTC(y, m, 0)) };
+}
+
 const NOT_LATE: AttendanceStatus[] = ['HALF_DAY', 'ABSENT', 'ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'];
 /** A late arrival that counts towards an absent day. A day that already lost a half or the whole of it is not punished twice. */
 export const isLate = (r: { status: AttendanceStatus; lateMinutes: number }) => r.lateMinutes > 0 && !NOT_LATE.includes(r.status);
-/** So many late arrivals in one calendar month make one absent day. Counted for each person and month by itself; 0 switches it off. */
-export function lateAbsences(rows: { employeeId: string; date: string; status: AttendanceStatus; lateMinutes: number }[], per: number) {
+/** So many late arrivals in one salary month make one absent day. Counted for each person and month by itself; 0 switches it off. */
+export function lateAbsences(rows: { employeeId: string; date: string; status: AttendanceStatus; lateMinutes: number }[], per: number, startDay: number) {
   if (!per) return 0;
   const n = new Map<string, number>();
-  for (const r of rows) if (isLate(r)) { const k = `${r.employeeId}|${r.date.slice(0, 7)}`; n.set(k, (n.get(k) ?? 0) + 1); }
+  for (const r of rows) if (isLate(r)) { const k = `${r.employeeId}|${payMonth(r.date, startDay)}`; n.set(k, (n.get(k) ?? 0) + 1); }
   return [...n.values()].reduce((s, x) => s + Math.floor(x / per), 0);
 }
 
@@ -149,11 +160,11 @@ export async function mark(e: Emp, action: 'CHECK_IN' | 'CHECK_OUT', ctx: { user
   }
 }
 
-/** Tells the person where they stand with the late arrivals of this month. */
+/** Tells the person where they stand with the late arrivals of this salary month. */
 async function lateWarning(tx: Tx, employeeId: string, date: string) {
-  const per = (await getSettings()).attendance.latesPerAbsent; if (!per) return '';
-  const rows = await tx.attendanceRecord.findMany({ where: { employeeId, lateMinutes: { gt: 0 }, date: { gte: toDbDate(`${date.slice(0, 7)}-01`), lte: toDbDate(date) } }, select: { status: true, lateMinutes: true } }), n = rows.filter(isLate).length;
-  return n % per ? ` Late arrivals this month: ${n}. Every ${per} count as one absent day.` : ` This is late arrival ${n} this month, and every ${per} count as one absent day.`;
+  const { latesPerAbsent: per, payrollStartDay } = (await getSettings()).attendance; if (!per) return '';
+  const rows = await tx.attendanceRecord.findMany({ where: { employeeId, lateMinutes: { gt: 0 }, date: { gte: toDbDate(payPeriod(payMonth(date, payrollStartDay), payrollStartDay).from), lte: toDbDate(date) } }, select: { status: true, lateMinutes: true } }), n = rows.filter(isLate).length;
+  return n % per ? ` Late arrivals this salary month: ${n}. Every ${per} count as one absent day.` : ` This is late arrival ${n} this salary month, and every ${per} count as one absent day.`;
 }
 
 const STATUS_FOR: Record<string, AttendanceStatus> = { WORKING: 'ABSENT', ON_LEAVE: 'ON_LEAVE', HOLIDAY: 'HOLIDAY', WEEKLY_OFF: 'WEEKLY_OFF' };

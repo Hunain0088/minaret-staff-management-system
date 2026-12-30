@@ -3,11 +3,11 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { db, Prisma } from '../db.js';
 import { audit } from '../lib/audit.js';
-import { dayBoard, lateAbsences } from '../lib/attendance.js';
+import { dayBoard, isLate, lateAbsences, payMonth, payPeriod } from '../lib/attendance.js';
 import { getSettings } from '../lib/settings.js';
 import { addDays, clockHealth, dateRange, formatIsoDate, fromDbDate, localDate, localInstant, now, toDbDate } from '../lib/clock.js';
 import { bad, forbidden, notFound } from '../lib/errors.js';
-import { sendTable, type Column } from '../lib/export.js';
+import { sendTable, type Column, type Register } from '../lib/export.js';
 import { SUPER } from '../lib/permissions.js';
 import { can, inScope, query, requireUser, route, scopedEmployee, uuid, zDate, filesOnlyForAdmins } from '../middleware/http.js';
 import { summarize, zStatus } from './attendance.js';
@@ -23,7 +23,7 @@ const SUMMARY = [n('present', 'Present'), n('late', 'Late'), n('early', 'Left ea
 const zFilter = z.object({ from: zDate, to: zDate, departmentId: uuid.optional(), employeeId: uuid.optional(), status: zStatus.optional(), q: z.string().max(80).optional(), format: z.enum(['json', 'csv', 'xlsx', 'pdf']).default('json') })
   .refine((v) => v.from <= v.to, { path: ['to'], message: 'End date must be on or after the start date' }).refine((v) => addDays(v.from, 400) >= v.to, { path: ['to'], message: 'Choose at most 400 days' });
 type Filter = z.infer<typeof zFilter>;
-type Result = { columns: Column[]; rows: Record<string, any>[] };
+type Result = { columns: Column[]; rows: Record<string, any>[]; register?: Register; title?: string };
 
 const who = (req: Request, f: Filter): Prisma.EmployeeWhereInput => ({ AND: [inScope(req.auth!), { departmentId: f.departmentId, id: f.employeeId }, f.q ? { OR: [{ fullName: { contains: f.q, mode: 'insensitive' } }, { employeeCode: { contains: f.q, mode: 'insensitive' } }] } : {}] });
 const range = (f: Filter) => ({ gte: toDbDate(f.from), lte: toDbDate(f.to) });
@@ -34,7 +34,7 @@ async function records(req: Request, f: Filter, where: Prisma.AttendanceRecordWh
 }
 type Rec = Awaited<ReturnType<typeof records>>[number];
 async function totals(rows: Rec[]) {
-  const byLate = lateAbsences(rows, (await getSettings()).attendance.latesPerAbsent);
+  const { latesPerAbsent, payrollStartDay } = (await getSettings()).attendance, byLate = lateAbsences(rows, latesPerAbsent, payrollStartDay);
   const { counts: c, workedMinutes, overtimeMinutes, lateDays } = summarize(rows as never);
   const attended = c.PRESENT + c.LATE + c.EARLY_DEPARTURE + c.HALF_DAY + c.MISSING_CHECKOUT, expected = attended + c.ABSENT;
   return { present: attended, late: lateDays, early: rows.filter((r) => r.earlyMinutes > 0).length, half: c.HALF_DAY, missing: c.MISSING_CHECKOUT, absent: c.ABSENT, byLate, absentAll: c.ABSENT + byLate, leave: c.ON_LEAVE, workedMinutes, overtimeMinutes, rate: expected ? `${Math.round((attended / expected) * 100)}%` : '' };
@@ -44,13 +44,32 @@ const perEmployee = async (rows: Rec[]) => (await Promise.all(group(rows, (r) =>
 
 interface Def { title: string; permission?: string; feature?: string; description: string; run: (req: Request, f: Filter) => Promise<Result> }
 const detail = [C.date, C.code, C.name, C.dep, C.shift, C.in, C.out, C.worked, C.over, C.status];
+/** Letters of the day-by-day sheet, with their meaning and colour. */
+const MARKS: [string, string, string][] = [['P', 'present', 'FFDDF3E4'], ['L', 'late', 'FFFFEBC2'], ['E', 'left early', 'FFFFF6DD'], ['H', 'half day', 'FFFFD9B0'], ['M', 'no check-out', 'FFE3E8FA'], ['A', 'absent', 'FFF8CFCF'], ['LV', 'leave', 'FFE6DAF5'], ['UL', 'unpaid leave', 'FFD9C2F0'], ['HD', 'holiday', 'FFE9ECEF'], ['O', 'weekly off', 'FFE9ECEF']];
+const MARK: Record<string, string> = { PRESENT: 'P', LATE: 'L', EARLY_DEPARTURE: 'E', HALF_DAY: 'H', MISSING_CHECKOUT: 'M', ABSENT: 'A', ON_LEAVE: 'LV', HOLIDAY: 'HD', WEEKLY_OFF: 'O' };
+/** What the office needs to work out the salaries of one period: everybody on the list, also without a single record. */
+async function payroll(req: Request, all: Filter): Promise<Result> {
+  const f = { ...all, status: undefined }, rows = await records(req, f), by = new Map(group(rows, (r) => r.employeeId)), days = dateRange(f.from, f.to);
+  const staff = (await db.employee.findMany({ where: { AND: [who(req, f), { joiningDate: { lte: toDbDate(f.to) } }] }, include: { department: true, designation: true, user: { select: { status: true } } }, orderBy: { fullName: 'asc' } })).filter((e) => by.has(e.id) || (!e.attendanceExempt && e.user.status !== 'ARCHIVED'));
+  const free = await db.leaveRequest.findMany({ where: { status: 'APPROVED', startDate: { lte: toDbDate(f.to) }, endDate: { gte: toDbDate(f.from) }, leaveType: { name: { startsWith: 'Unpaid', mode: 'insensitive' } }, employeeId: { in: staff.map((e) => e.id) } } });
+  const unpaidOn = (id: string, d: string) => free.some((l) => l.employeeId === id && fromDbDate(l.startDate) <= d && d <= fromDbDate(l.endDate));
+  const list = await Promise.all(staff.map(async (e) => {
+    const l = by.get(e.id) ?? [], t = await totals(l), unpaid = l.filter((r) => r.status === 'ON_LEAVE' && unpaidOn(e.id, r.date)).length, at = new Map(l.map((r) => [r.date, r]));
+    const mark = (d: string) => { const r = at.get(d); return !r ? '' : r.status === 'ON_LEAVE' && unpaidOn(e.id, d) ? 'UL' : isLate(r) && r.status !== 'MISSING_CHECKOUT' ? 'L' : MARK[r.status]; };
+    return { row: { ...person(e), designation: e.designation?.name ?? '', workDays: t.present + t.absent + t.leave, ...t, late: l.filter(isLate).length, full: t.present - t.half, paid: t.leave - unpaid, unpaid, off: l.filter((r) => ['HOLIDAY', 'WEEKLY_OFF'].includes(r.status)).length, deduct: t.absentAll + t.half / 2 + unpaid }, marks: days.map(mark) };
+  }));
+  const start = (await getSettings()).attendance.payrollStartDay, month = payMonth(f.to, start), p = payPeriod(month, start);
+  return { title: p.from === f.from && p.to === f.to ? `Payroll Attendance ${new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(toDbDate(`${month}-01`))}` : undefined, columns: [C.code, C.name, C.dep, { key: 'designation', label: 'Designation', width: 1.2 }, n('workDays', 'Working days'), n('full', 'Full days'), n('half', 'Half days'), n('late', 'Late'), n('absent', 'Absent'), n('byLate', 'Absent for late'), n('paid', 'Paid leave'), n('unpaid', 'Unpaid leave'), n('missing', 'No check-out'), n('off', 'Off and holidays'), { ...C.worked, label: 'Hours worked' }, C.over, n('deduct', 'Days to deduct')], rows: list.map((x) => x.row),
+    register: days.length <= 62 ? { days, key: MARKS, people: list.map((x) => ({ employeeCode: x.row.employeeCode, fullName: x.row.fullName, department: x.row.department, marks: x.marks })) } : undefined };
+}
 export const REPORTS: Record<string, Def> = {
+  payroll: { title: 'Payroll Attendance Report', description: 'One row per employee for the salary month, and in Excel a second sheet day by day', run: payroll },
   daily: { title: 'Daily Attendance Report', description: 'Every employee, one row per day', run: async (req, f) => ({ columns: [...detail, C.note], rows: await records(req, f) }) },
   weekly: { title: 'Weekly Attendance Report', description: 'Totals per employee for each week', run: async (req, f) => {
     const rows = await records(req, f), monday = (d: string) => addDays(d, 1 - (toDbDate(d).getUTCDay() || 7));
     return { columns: [{ key: 'week', label: 'Week starting', type: 'date', width: 1.2 }, C.code, C.name, C.dep, ...SUMMARY.filter((c) => !['byLate', 'absentAll'].includes(c.key))], rows: (await Promise.all(group(rows, (r) => monday(r.date)).sort().map(async ([week, l]) => (await perEmployee(l)).map((r) => ({ week, ...r }))))).flat() };
   } },
-  monthly: { title: 'Monthly Attendance Report', description: 'Totals per employee for each month', run: async (req, f) => ({ columns: [{ key: 'month', label: 'Month' }, C.code, C.name, C.dep, ...SUMMARY], rows: (await Promise.all(group(await records(req, f), (r) => r.date.slice(0, 7)).sort().map(async ([m, l]) => (await perEmployee(l)).map((r) => ({ month: `${m.slice(5)}/${m.slice(0, 4)}`, ...r }))))).flat() }) },
+  monthly: { title: 'Monthly Attendance Report', description: 'Totals per employee for each salary month', run: async (req, f) => { const start = (await getSettings()).attendance.payrollStartDay; return { columns: [{ key: 'month', label: 'Salary month' }, C.code, C.name, C.dep, ...SUMMARY], rows: (await Promise.all(group(await records(req, f), (r) => payMonth(r.date, start)).sort().map(async ([m, l]) => (await perEmployee(l)).map((r) => ({ month: `${m.slice(5)}/${m.slice(0, 4)}`, ...r }))))).flat() }; } },
   employee: { title: 'Individual Employee Report', description: 'One employee, day by day', run: async (req, f) => { if (!f.employeeId) throw bad('Choose an employee for this report.'); await scopedEmployee(req, f.employeeId); return { columns: [C.date, C.shift, C.in, C.out, C.worked, C.over, C.late, C.early, C.status, C.note], rows: await records(req, f) }; } },
   department: { title: 'Department Attendance Report', description: 'Totals per department', run: async (req, f) => ({ columns: [C.dep, n('employees', 'Employees'), ...SUMMARY], rows: await Promise.all(group(await records(req, f), (r) => r.department || 'No department').sort().map(async ([department, l]) => ({ department, employees: new Set(l.map((r) => r.employeeId)).size, ...(await totals(l)) }))) }) },
   late: { title: 'Late Arrival Report', description: 'Check-ins after the grace period', run: async (req, f) => ({ columns: [C.date, C.code, C.name, C.dep, C.shift, C.in, C.late], rows: await records(req, f, { lateMinutes: { gt: 0 } }) }) },
@@ -88,9 +107,9 @@ reports.get('/:key', route(async (req, res) => {
   const f = query(req, zFilter); if (f.format !== 'json') filesOnlyForAdmins(req);
   const r = await d.run(req, f); if (!may.includes('overtime')) r.columns = r.columns.filter((c) => c.key !== 'overtimeMinutes');
   const subtitle = `${formatIsoDate(f.from)} to ${formatIsoDate(f.to)}, ${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}`;
-  if (f.format === 'json') return { title: d.title, subtitle, ...r };
+  if (f.format === 'json') return { title: r.title ?? d.title, subtitle, columns: r.columns, rows: r.rows };
   await audit(req, { action: 'REPORT_EXPORTED', entity: 'Report', entityId: String(req.params.key), detail: { format: f.format, from: f.from, to: f.to, rows: r.rows.length } });
-  await sendTable(res, f.format, { title: d.title, subtitle, generatedBy: req.auth!.employee.fullName, ...r });
+  await sendTable(res, f.format, { subtitle, generatedBy: req.auth!.employee.fullName, ...r, title: r.title ?? d.title });
 }));
 
 /** The start time most people share today, for the marker on the arrivals chart. */

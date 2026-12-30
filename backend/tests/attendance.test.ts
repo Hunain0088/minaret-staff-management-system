@@ -176,8 +176,8 @@ describe('shifts', () => {
 
 describe('reports', () => {
   const range = 'from=2026-02-01&to=2026-04-30';
-  it('produces all fourteen reports in every format', async () => {
-    const list = (await admin1.phone.get('/reports')).body.data; expect(list).toHaveLength(14);
+  it('produces all fifteen reports in every format', async () => {
+    const list = (await admin1.phone.get('/reports')).body.data; expect(list).toHaveLength(15);
     for (const { key } of list) for (const format of ['json', 'csv', 'xlsx', 'pdf']) {
       const r = await admin1.phone.get(`/reports/${key}?${range}&employeeId=${t.id}&format=${format}`);
       expect([key, format, r.status]).toEqual([key, format, 200]);

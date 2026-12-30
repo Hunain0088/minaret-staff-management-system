@@ -26,7 +26,7 @@ describe('three late arrivals are one absent day', () => {
   it('counts only days that are late and nothing worse, for each month by itself', async () => {
     expect(await mine()).toMatchObject({ countedLates: 1, lateAbsences: 0, latesPerAbsent: 3 }); await mark('2026-03-06', '08:30'); expect(await mine()).toMatchObject({ countedLates: 2, lateAbsences: 0 });
     await mark('2026-03-07', '08:30'); expect(await mine()).toMatchObject({ countedLates: 3, lateAbsences: 1 });
-    expect((await db.notification.findMany({ where: { userId: t.userId, type: 'LATE_ARRIVAL' }, orderBy: { createdAt: 'desc' } }))[0].body).toContain('late arrival 3 this month');
+    expect((await db.notification.findMany({ where: { userId: t.userId, type: 'LATE_ARRIVAL' }, orderBy: { createdAt: 'desc' } }))[0].body).toContain('late arrival 3 this salary month');
     await mark('2026-04-01', '08:30'); await mark('2026-04-02', '08:30'); expect(await mine('2026-04-01', '2026-04-30')).toMatchObject({ countedLates: 2, lateAbsences: 0 }); expect(await mine('2026-03-01', '2026-04-30')).toMatchObject({ countedLates: 5, lateAbsences: 1 });
   });
   it('shows in the monthly and the department report', async () => {

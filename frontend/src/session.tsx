@@ -9,6 +9,8 @@ export interface Session {
   stage: 'DEVICE_REQUEST' | 'DEVICE_PENDING' | 'DEVICE_ENROLL' | 'DEVICE_VERIFY' | 'MFA_SETUP' | 'MFA_VERIFY' | 'FULL'; csrfToken: string; serverTime: string; minPasswordLength: number;
   /** New features this person may already use. */
   features?: string[];
+  /** The day of the month on which the salary month starts. */
+  payrollStartDay?: number;
   user: { main?: boolean; developer?: boolean; id: string; employeeId: string; employeeCode: string; fullName: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'; permissions: string[]; attendanceExempt: boolean; category: string; designation: string | null }; replaces?: string | null; viewer?: { fullName: string; employeeCode: string } | null; device: { label: string; newAddress?: boolean; verificationCode?: string } | null;
 }
 export type Problem = { code: string; message: string } | null;

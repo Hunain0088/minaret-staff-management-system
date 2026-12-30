@@ -7,7 +7,9 @@ import { bad } from './errors.js';
 import { formatDateTime, formatIsoDate, formatMinutes, formatTime, now } from './clock.js';
 
 export interface Column { key: string; label: string; type?: 'date' | 'time' | 'datetime' | 'minutes' | 'number' | 'enum'; width?: number }
-export interface Table { title: string; subtitle: string; generatedBy: string; columns: Column[]; rows: Record<string, any>[] }
+export interface Table { title: string; subtitle: string; generatedBy: string; columns: Column[]; rows: Record<string, any>[]; register?: Register }
+/** A second sheet in Excel: one row for each person and one narrow column for each day. */
+export interface Register { days: string[]; people: { employeeCode: string; fullName: string; department: string; marks: string[] }[]; key: [string, string, string][] }
 
 export const label = (s: string) => s.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 export function cell(v: any, type?: Column['type']): string {
@@ -71,6 +73,17 @@ export async function readXlsx(data: Buffer) {
   return rows;
 }
 
+function addRegister(wb: ExcelJS.Workbook, t: Table, g: Register) {
+  const ws = wb.addWorksheet('Day by day', { views: [{ state: 'frozen', ySplit: 5, xSplit: 2 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } }), fill = new Map(g.key.map(([m, , c]) => [m, c]));
+  const paint = (c: ExcelJS.Cell) => { const x = fill.get(String(c.value ?? '')); c.alignment = { horizontal: 'center' }; if (x) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: x } }; };
+  ws.addRow([`Minaret Education System - ${t.title}`]).font = { bold: true, size: 14 };
+  ws.addRow([t.subtitle]).font = { color: { argb: 'FF666666' } };
+  ws.addRow([g.key.map(([m, text]) => `${m} = ${text}`).join('   ')]);
+  const week = ws.addRow(['', '', '', ...g.days.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(`${d}T00:00:00Z`).getUTCDay()])]), head = ws.addRow(['Employee ID', 'Name', 'Department', ...g.days.map((d) => `${d.slice(8)}/${d.slice(5, 7)}`)]);
+  for (const r of [week, head]) { r.font = { bold: true, size: 9 }; r.eachCell({ includeEmpty: true }, (c, i) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8ECEF' } }; if (i > 3) c.alignment = { horizontal: 'center' }; }); }
+  for (const p of g.people) ws.addRow([p.employeeCode, inert(p.fullName), inert(p.department), ...p.marks]).eachCell((c, i) => { if (i > 3) paint(c); });
+  [14, 26, 18].forEach((w, i) => { ws.getColumn(i + 1).width = w; }); g.days.forEach((_, i) => { ws.getColumn(i + 4).width = 6.5; });
+}
 async function toXlsx(t: Table) {
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Report', { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   ws.addRow([`Minaret Education System - ${t.title}`]).font = { bold: true, size: 14 };
@@ -87,6 +100,7 @@ async function toXlsx(t: Table) {
     if (f) for (let n = 5; n < 5 + t.rows.length; n++) ws.getCell(n, i + 1).numFmt = f;
   });
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: t.columns.length } };
+  if (t.register) addRegister(wb, t, t.register);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
