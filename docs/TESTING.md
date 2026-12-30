@@ -23,7 +23,7 @@ Run with `npm test` in `backend/`. They use a real PostgreSQL database and a sof
 | MAC and IP check at sign-in, attendance and moved sessions; approving, rejecting and resetting a new address, with history; chosen first password; Excel import and export | `address.test.ts` |
 | Leave of each department; check-in and check-out times and departments on the account form | `departments.test.ts` |
 | Main Super Administrator adds and removes the other one; limits | `superadmin.test.ts` |
-| Cloud version: first administrator, address of visitors, attendance only from the school, no readable passwords, backup and recovery | `cloud.test.ts` |
+| Cloud version: first administrator, address of visitors, attendance only from the school, readable passwords only when switched on, backup and recovery | `cloud.test.ts` |
 | Single-computer server: settings, certificates, redirects, no files outside the website | `local.test.ts` |
 | Backup, damage detection, restore, schedule, retention | `backup.test.ts` |
 

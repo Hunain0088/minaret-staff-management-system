@@ -4,6 +4,7 @@ import multer from 'multer';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, isConflict, Prisma } from '../db.js';
+import { passwordsSeen } from '../lib/passwords.js';
 import { env, isCloud } from '../env.js';
 import { audit, notify, security } from '../lib/audit.js';
 import { clockHealth, localInstant, addDays, now } from '../lib/clock.js';
@@ -18,7 +19,7 @@ import { imageMime } from './employees.js';
 export const publicRoutes = Router();
 publicRoutes.get('/config', route(async () => {
   const s = await getSettings(), logo = await db.brandAsset.findUnique({ where: { key: 'logo' }, select: { updatedAt: true } });
-  return { organization: s.organization, branding: s.branding, logoVersion: logo?.updatedAt.getTime() ?? null, minPasswordLength: s.security.minPasswordLength, newestAppOnly: s.security.newestAppOnly, serverTime: now(), cloud: isCloud() };
+  return { organization: s.organization, branding: s.branding, logoVersion: logo?.updatedAt.getTime() ?? null, minPasswordLength: s.security.minPasswordLength, newestAppOnly: s.security.newestAppOnly, passwordsSeen: await passwordsSeen(), serverTime: now(), cloud: isCloud() };
 }));
 /** What the server sees as the visitor's own address. The school reads it here to register its connection. */
 publicRoutes.get('/address', route(async (req) => ({ ip: req.clientIp })));
@@ -146,8 +147,10 @@ settings.get('/', route(async () => ({ settings: await getSettings(), clock: clo
 settings.put('/', requireReauth, route(async (req) => {
   const old = await getSettings(), b = body(req, settingsSchema);
   if (b.security.superPhoneByPassword !== old.security.superPhoneByPassword && req.auth!.user.roleKey !== SUPER) throw forbidden('Only a Super Administrator can change how Super Administrators sign in.');
+  const see = b.security.seePasswords; if (see !== old.security.seePasswords && req.auth!.user.roleKey !== SUPER) throw forbidden('Only a Super Administrator can change who sees passwords.');
   await db.$transaction(async (tx) => {
     for (const [key, value] of Object.entries(b)) await tx.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+    if (isCloud() && old.security.seePasswords && !see) { await tx.user.updateMany({ data: { passwordEnc: null } }); await tx.passwordRequest.updateMany({ data: { passwordEnc: null } }); }
     const diff = Object.entries(b).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((old as any)[k])).map(([k]) => k);
     await audit(req, { action: 'SETTINGS_CHANGED', entity: 'SystemSetting', detail: { sections: diff, previous: Object.fromEntries(diff.map((k) => [k, (old as any)[k]])), current: Object.fromEntries(diff.map((k) => [k, (b as any)[k]])) } }, tx);
   });

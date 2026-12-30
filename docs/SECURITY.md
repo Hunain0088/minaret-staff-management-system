@@ -62,7 +62,7 @@ No website can remove these. Plan for them.
 
 ## Passwords that administration can read
 
-Sign-in uses only an Argon2id hash. At the school's request the server also keeps an AES-encrypted copy of every staff password, so that a Super Administrator can look it up on the Accounts page. This is weaker than keeping the hash alone: whoever has both the database and the server's key can read these passwords. It is limited by asking for the administrator's password, by an audit entry for each look, by never keeping a copy for Super Administrators, and by telling staff on the page where they change their password. A password alone still does not open an account: a new device needs approval.
+Sign-in uses only an Argon2id hash. At the school's request the server also keeps an AES-encrypted copy of every staff password, so that a Super Administrator can look it up on the Accounts page. This is weaker than keeping the hash alone: whoever has both the database and the server's key can read these passwords. It is limited by asking for the administrator's password, by an audit entry for each look, by never keeping a copy for Super Administrators, and by telling staff on the page where they change their password. A password alone still does not open an account: a new device needs approval. In the cloud version this is off until a Super Administrator switches it on; anybody who holds both the database and APP_ENCRYPTION_KEY could then read these copies.
 
 ## Phones: opening without password, and the browser warning
 

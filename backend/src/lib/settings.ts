@@ -30,6 +30,8 @@ export const settingsSchema = z.object({
     phoneSignInDays: z.number().int().min(0).max(365).default(30),
     /** A new phone of a Super Administrator opens with the password alone: no approval and no authenticator code. Off unless a Super Administrator switches it on. */
     superPhoneByPassword: z.boolean().default(false),
+    /** In the cloud only: keep an encrypted copy of staff passwords that a Super Administrator can look up. */
+    seePasswords: z.boolean().default(false),
     /** Inside the app: signing in only with the newest version. Browsers are not concerned. Can be switched off if an update does not work on some phones. */
     newestAppOnly: z.boolean().default(true),
     maxFailedLogins: z.number().int().min(3).max(20).default(5),

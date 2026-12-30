@@ -38,9 +38,19 @@ describe('portal on the internet', () => {
     expect((await request(app).get('/api/public/address').set('CF-Connecting-IP', HOME).set('X-Forwarded-For', SCHOOL_IP)).body.data.ip).toBe(HOME);
     expect((await request(app).get('/api/public/config')).status).toBe(403); expect((await request(app).get('/api/public/config').set('CF-Connecting-IP', HOME)).body.data.cloud).toBe(true); expect((await request(app).get('/api/employees').set('CF-Connecting-IP', HOME)).status).toBe(401);
   });
-  it('never stores or shows a password that can be read', async () => {
+  it('by itself never stores or shows a password that can be read', async () => {
     const r = await main.phone.post('/employees', { employeeCode: 'MES-0100', fullName: 'Ayesha Malik', category: 'TEACHER', employmentType: 'PERMANENT', joiningDate: '2026-01-05', password: 'Blue-Kite-77-Sky' }); expect(r.status).toBe(200); expect(await db.user.count({ where: { passwordEnc: { not: null } } })).toBe(0);
     await main.phone.post('/auth/reauth', { password: PW }); expect((await main.phone.post('/employees/passwords')).status).toBe(403);
+  });
+  it('keeps a copy only while a Super Administrator has switched it on, and erases it afterwards', async () => {
+    const set = async (seePasswords: boolean) => { await main.phone.post('/auth/reauth', { password: PW }); const { settings } = (await main.phone.get('/settings')).body.data; return main.phone.put('/settings', { ...settings, security: { ...settings.security, seePasswords } }); };
+    const seen = async () => (await main.phone.post('/employees/passwords')), copies = () => db.user.count({ where: { passwordEnc: { not: null } } }), e = await db.employee.findUniqueOrThrow({ where: { employeeCode: 'MES-0100' } });
+    expect((await set(true)).status).toBe(200); expect((await request(app).get('/api/public/config').set('CF-Connecting-IP', HOME)).body.data.passwordsSeen).toBe(true);
+    // A password set before is not known to anybody.
+    expect((await seen()).body.data).toEqual([{ id: e.id, password: null }]);
+    expect((await main.phone.post(`/employees/${e.id}/reset-password`, { reason: 'Test of the copy', password: 'Blue-Kite-77-Sky' })).status).toBe(200); expect((await seen()).body.data).toEqual([{ id: e.id, password: 'Blue-Kite-77-Sky' }]);
+    const u = await db.user.findUniqueOrThrow({ where: { id: e.userId } }); expect(u.passwordEnc).not.toContain('Blue-Kite'); expect((await db.user.findUniqueOrThrow({ where: { id: main.userId } })).passwordEnc).toBeNull(); expect(await db.auditLog.count({ where: { action: 'PASSWORDS_VIEWED' } })).toBe(2);
+    expect((await set(false)).status).toBe(200); expect(await copies()).toBe(0); expect((await seen()).status).toBe(403);
   });
   it('approves a device by its key, without any MAC address', async () => {
     const e = await db.employee.findUniqueOrThrow({ where: { employeeCode: 'MES-0100' } }), approve = async (id: string) => { expect((await main.phone.post(`/devices/${id}/decision`, { approve: true })).status).toBe(200); };

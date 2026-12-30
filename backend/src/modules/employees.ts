@@ -4,14 +4,13 @@ import { Router, type Request, type RequestHandler } from 'express';
 import { parse } from 'csv-parse/sync';
 import multer from 'multer';
 import { z } from 'zod';
-import { isCloud } from '../env.js';
 import { db, isConflict, Prisma, type Tx } from '../db.js';
 import { audit, notify, security } from '../lib/audit.js';
 import { fromDbDate, localDate, now, toDbDate } from '../lib/clock.js';
 import { temporaryPassword } from '../lib/crypto.js';
 import { bad, conflict, forbidden, notFound } from '../lib/errors.js';
 import { PERMISSIONS, SUPER } from '../lib/permissions.js';
-import { checkPasswordRules, readPassword, storedPassword } from '../lib/passwords.js';
+import { checkPasswordRules, passwordsSeen, readPassword, storedPassword } from '../lib/passwords.js';
 import { setTiming, timingOf, zGrace, zTiming } from '../lib/timing.js';
 import { employeeTemplate, label, readXlsx, sendTable, sendXlsx } from '../lib/export.js';
 import { body, can, id, inScope, query, requireReauth, requireUser, route, scopedEmployee, uuid, zDate, zReason, filesOnlyForAdmins } from '../middleware/http.js';
@@ -285,7 +284,7 @@ employees.post('/:id/reset-password', can('employees.accounts'), requireReauth, 
 /** Every account's password, for the Accounts page. Needs the administrator's own password again and is recorded. Super Administrators are left out. */
 employees.post('/passwords', requireReauth, route(async (req) => {
   if (req.auth!.user.roleKey !== SUPER) throw forbidden('Only a Super Administrator can see passwords.');
-  if (isCloud()) throw forbidden('Passwords cannot be looked up in the cloud. Set a new one instead.');
+  if (!(await passwordsSeen())) throw forbidden('Seeing passwords is switched off. A Super Administrator can switch it on in System Settings, Security.');
   const rows = await db.employee.findMany({ where: { user: { roleKey: { not: SUPER } } }, select: { id: true, user: { select: { passwordEnc: true } } } });
   await audit(req, { action: 'PASSWORDS_VIEWED', entity: 'Employee', detail: { count: rows.length } });
   await security(req, 'PASSWORDS_VIEWED', { severity: 'WARNING' });

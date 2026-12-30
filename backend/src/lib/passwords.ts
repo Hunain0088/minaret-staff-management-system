@@ -7,9 +7,11 @@ import { getSettings } from './settings.js';
 const COMMON = ['password', 'minaret', 'pakistan', '12345678', 'qwerty', 'school', 'teacher', 'welcome', 'karachi'];
 /**
  * What is stored for a password: the one-way hash that sign-in uses, and an encrypted copy that a Super Administrator can look up.
- * The school asked for the copy. It exists only on a server inside the school: in the cloud no password can ever be looked up, only reset. The password of a Super Administrator itself is never kept this way.
+ * The school asked for the copy. A server inside the school always keeps it. In the cloud it is kept only while a Super Administrator has switched it on, and switching it off erases every copy.
+ * The password of a Super Administrator itself is never kept this way.
  */
-export const storedPassword = async (pw: string, role: string) => ({ passwordHash: await hashPassword(pw), passwordEnc: role === SUPER || isCloud() ? null : encrypt(pw) });
+export const passwordsSeen = async () => !isCloud() || (await getSettings()).security.seePasswords;
+export const storedPassword = async (pw: string, role: string) => ({ passwordHash: await hashPassword(pw), passwordEnc: role !== SUPER && (await passwordsSeen()) ? encrypt(pw) : null });
 /** Null when there is no copy, or when it was made with another server key. */
 export const readPassword = (enc: string | null) => { try { return enc && decrypt(enc); } catch { return null; } };
 
