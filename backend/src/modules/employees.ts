@@ -82,7 +82,7 @@ export async function createEmployee(tx: Tx, v: z.infer<typeof zDetails> & { emp
 }
 /** The main Super Administrator and the Developer add and remove the other Super Administrator. */
 function requireMain(req: Request) { const slot = req.auth!.user.superAdminSlot; if (req.auth!.viewer || (slot !== 1 && slot !== DEVELOPER)) throw forbidden('Only the main Super Administrator can add or remove Super Administrators.'); }
-/** The Developer is added, removed and given a new password by the main Super Administrator alone, so the owner of the school stays in charge. */
+/** The Developer is added, and given a new password when it is forgotten, by the main Super Administrator alone. Nobody removes the Developer on the website; the owner of the hosting account can (REMOVE_DEVELOPER). */
 function requireOwner(req: Request) { if (req.auth!.viewer || req.auth!.user.superAdminSlot !== 1) throw forbidden('Only the main Super Administrator can do this for the Developer.'); }
 /** The free place, or an explanation. The database allows two places and refuses a third by itself. */
 async function freePlace(tx: Tx) { if (await tx.user.count({ where: { superAdminSlot: 2 } })) throw conflict('There are already two Super Administrators, which is the most allowed. Remove the other one first.'); return 2; }
@@ -215,6 +215,8 @@ employees.get('/:id', can('employees.view'), route(async (req) => {
 async function editable(req: Parameters<typeof scopedEmployee>[0]) {
   const e = await scopedEmployee(req, id(req));
   if (req.auth!.user.roleKey !== SUPER && e.user.roleKey !== 'EMPLOYEE') throw forbidden('Only a Super Administrator can change this account.');
+  // The name is also what the Developer signs in with.
+  if (e.user.superAdminSlot === DEVELOPER && e.userId !== req.auth!.user.id) throw forbidden('Only the Developer can change this account.');
   return e;
 }
 employees.put('/:id', can('employees.edit'), route(async (req) => {
@@ -321,15 +323,14 @@ employees.post('/:id/super-admin', requireReauth, route(async (req) => {
   requireMain(req);
   const { grant, reason } = body(req, z.object({ grant: z.boolean(), reason: zReason })), e = await scopedEmployee(req, id(req));
   if (e.userId === req.auth!.user.id) throw forbidden('You cannot remove your own access. It can be done on the server computer.');
-  const dev = e.user.superAdminSlot === DEVELOPER;
-  if (dev) requireOwner(req);
+  if (e.user.superAdminSlot === DEVELOPER) throw forbidden('No Super Administrator can remove the Developer.');
   if (e.user.superAdminSlot === 1) throw forbidden('Nobody can remove the main Super Administrator here.');
   if (grant === (e.user.roleKey === SUPER)) throw conflict(grant ? 'This person is already a Super Administrator.' : 'This person is not a Super Administrator.');
   if (grant && e.user.status !== 'ACTIVE') throw conflict('Activate the account first.');
   await db.$transaction(async (tx) => {
     if (grant) { await tx.userPermission.deleteMany({ where: { userId: e.userId } }); await tx.userDepartmentScope.deleteMany({ where: { userId: e.userId } }); }
     // The readable copy of the password is never kept for a Super Administrator. The authenticator is set up anew each time.
-    await tx.user.update({ where: { id: e.userId }, data: { roleKey: grant ? SUPER : 'EMPLOYEE', superAdminSlot: grant ? await freePlace(tx) : null, ...(dev ? { status: 'ARCHIVED' as const } : {}), allDepartments: false, ...(grant ? { passwordEnc: null } : {}), mfaSecretEnc: null, mfaEnabledAt: null, mfaLastCounter: null } });
+    await tx.user.update({ where: { id: e.userId }, data: { roleKey: grant ? SUPER : 'EMPLOYEE', superAdminSlot: grant ? await freePlace(tx) : null, allDepartments: false, ...(grant ? { passwordEnc: null } : {}), mfaSecretEnc: null, mfaEnabledAt: null, mfaLastCounter: null } });
     await tx.device.updateMany({ where: { userId: e.userId }, data: { mfaVerifiedAt: null, passwordAt: null } });
     if (!grant) for (const d of await tx.device.findMany({ where: { userId: e.userId, second: true, status: { in: ['APPROVED', 'ACTIVE'] } } })) await revokeDevice(tx, req, d, 'Only a Super Administrator may use a second device');
     await tx.session.updateMany({ where: { userId: e.userId, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Your access level was changed. Please sign in again.' } });

@@ -41,8 +41,16 @@ describe('new features', () => {
   });
 });
 describe('removing the Developer', () => {
-  it('closes the account at once, and a new one can be added', async () => {
-    await main.phone.signIn(main); await reauth(main); expect((await access(main, dev.id, false)).status).toBe(200); expect((await dev.phone.get('/employees')).status).toBe(401); expect((await new Phone().login('DEV-0001', PW)).status).toBe(403);
+  it('is not possible for any Super Administrator', async () => {
+    await main.phone.signIn(main); await reauth(main); const d = await db.employee.findUniqueOrThrow({ where: { id: dev.id } });
+    expect((await access(main, dev.id, false)).status).toBe(403); for (const status of ['ARCHIVED', 'SUSPENDED', 'DEACTIVATED']) expect((await main.phone.post(`/employees/${dev.id}/status`, { status, reason: 'Trying to close it' })).status).toBe(403);
+    expect((await main.phone.put(`/employees/${dev.id}/access`, { role: 'EMPLOYEE' })).status).toBe(403); expect((await main.phone.put(`/employees/${dev.id}`, { fullName: 'Somebody', category: 'OTHER', employmentType: 'PERMANENT', joiningDate: '2026-01-05', attendanceExempt: true })).status).toBe(403);
+    expect(await db.employee.findUniqueOrThrow({ where: { id: dev.id }, include: { user: true } })).toMatchObject({ fullName: d.fullName, user: { superAdminSlot: 0, status: 'ACTIVE' } }); expect((await dev.phone.get('/employees')).status).toBe(200);
+  });
+  it('is possible for the owner of the server, and a new one can be added', async () => {
+    const { prepareAdmin } = await import('../src/cloud/admin.js'), said: string[] = [], run = (v: string) => prepareAdmin({ REMOVE_DEVELOPER: v }, (m) => void said.push(m));
+    await run('MES-0001'); expect((await dev.phone.get('/employees')).status).toBe(200); await run('DEV-0001'); expect(said.map((x) => x.includes('was removed'))).toEqual([false, true]);
+    expect((await dev.phone.get('/employees')).status).toBe(401); expect((await new Phone().login('DEV-0001', PW)).status).toBe(403); expect((await main.phone.get('/employees')).status).toBe(200);
     expect((await add(main)).body.data.employeeCode).toBe('DEV-0002'); expect((await new Phone().login('Developer', PW)).status).toBe(200);
   });
 });

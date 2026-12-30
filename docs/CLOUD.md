@@ -30,6 +30,8 @@ Backup & restore > choose a backup in the list, or Upload one you downloaded > T
 
 ## A Super Administrator lost phone or authenticator
 
+To close the Developer account: in Railway, under Variables, set `REMOVE_DEVELOPER` to its ID, for example `DEV-0001`. After the restart take the variable out again.
+
 The other Super Administrator can approve a new device. If nobody can: in Railway, under Variables, set `RECOVER_ADMIN` to the ID, a space and a new password of at least 16 characters, for example `MES-0001 ...`. After the restart sign in with it and set up the authenticator again. Then remove the setting. It works once for each value.
 
 ## Updating

@@ -3,6 +3,7 @@
  * cloud host. There is no page for it on the website.
  *   FIRST_ADMIN_ID, FIRST_ADMIN_NAME, FIRST_ADMIN_PASSWORD   used once, while there is no Super Administrator
  *   RECOVER_ADMIN = "MES-0001 a-new-long-password"           used once for each new value
+ *   REMOVE_DEVELOPER = "DEV-0001"                         closes the account of the Developer, which nobody can remove on the website
  */
 import { db } from '../db.js';
 import { audit } from '../lib/audit.js';
@@ -10,6 +11,7 @@ import { localDate, now } from '../lib/clock.js';
 import { sha256 } from '../lib/crypto.js';
 import { storedPassword } from '../lib/passwords.js';
 import { SUPER } from '../lib/permissions.js';
+import { DEVELOPER } from '../lib/features.js';
 import { getState, setState } from '../lib/settings.js';
 import { SETUP } from '../modules/auth.js';
 import { revokeDevice } from '../modules/devices.js';
@@ -32,6 +34,20 @@ export async function prepareAdmin(e: Record<string, string | undefined> = proce
         await audit(null, { action: 'ACCOUNT_RECOVERED', entity: 'Employee', entityId: p.id, detail: { employeeCode: p.employeeCode } }, tx); await open(tx as never, p.userId);
       });
       await setState('recovery', mark); say(`The account ${p.employeeCode} was recovered. Sign in, then remove RECOVER_ADMIN from the settings.`);
+    }
+  }
+  const gone = (e.REMOVE_DEVELOPER ?? '').trim().toUpperCase();
+  if (gone) {
+    const p = await db.employee.findUnique({ where: { employeeCode: gone }, include: { user: true } });
+    if (p?.user.superAdminSlot !== DEVELOPER) say('REMOVE_DEVELOPER was not used: there is no Developer with this ID. Remove it from the settings.');
+    else {
+      await db.$transaction(async (tx) => {
+        for (const d of await tx.device.findMany({ where: { userId: p.userId, status: { in: ['PENDING', 'APPROVED', 'ACTIVE'] } } })) await revokeDevice(tx, null, d, 'Removed by the owner of the server');
+        await tx.user.update({ where: { id: p.userId }, data: { roleKey: 'EMPLOYEE', superAdminSlot: null, status: 'ARCHIVED', mfaSecretEnc: null, mfaEnabledAt: null, mfaLastCounter: null } });
+        await tx.session.updateMany({ where: { userId: p.userId, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Your access level was changed.' } });
+        await audit(null, { action: 'DEVELOPER_REMOVED', entity: 'Employee', entityId: p.id, detail: { employeeCode: gone } }, tx);
+      });
+      say(`The Developer ${gone} was removed. Remove REMOVE_DEVELOPER from the settings.`);
     }
   }
   if (await db.user.count({ where: { roleKey: SUPER } })) return;

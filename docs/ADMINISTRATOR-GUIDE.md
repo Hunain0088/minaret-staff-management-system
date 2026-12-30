@@ -2,7 +2,7 @@
 
 ## Access levels
 
-- **Developer:** one account above the Super Administrators. It can do everything they can and sees new features first, under **New Features**, until it presses **Release to everyone**. Only the main Super Administrator adds it (Accounts > **Add Developer**), resets its password and removes it. It signs in with the name Developer. Corrections of errors and changes of the database reach everybody at once.
+- **Developer:** one account above the Super Administrators. It can do everything they can and sees new features first, under **New Features**, until it presses **Release to everyone**. Only the main Super Administrator adds it (Accounts > **Add Developer**) and resets its password when it is forgotten. No Super Administrator can remove it; only the owner of the hosting account can, with `REMOVE_DEVELOPER` (see CLOUD.md). It signs in with the name Developer. Corrections of errors and changes of the database reach everybody at once.
 - **Super Administrator:** at most two people, full control. The first one is the **main Super Administrator**. Only that person adds and removes the other one: Accounts > Create account > Access level, or "Make Super Admin" / "Remove Super Admin" on a profile. Removing takes effect at once and keeps all records. Nobody can remove the main one or reset that password on the website; that is done on the server computer.
 - **School Administration:** made on the website, or on the server with `CREATE-ADMIN.cmd` or `create-admin --id --name` (then for all departments). Sees only the departments you choose, and does only what you allow.
 - **Employee:** own information only.

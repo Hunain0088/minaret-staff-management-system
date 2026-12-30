@@ -99,7 +99,7 @@ export function Accounts() {
 function AddDeveloper({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const min = useSession().session!.minPasswordLength, [a, setA] = useState(''), [b, setB] = useState('');
   return <Modal title="Add Developer" onClose={onClose}><Form submit="Add Developer" onCancel={onClose} onSubmit={async () => { if (a !== b) throw new Error('The two passwords are not the same.'); await api.post('/employees/developer', { password: a }); onDone(); }}>
-    <p>The Developer can do everything a Super Admin can, and sees new features before everybody else. Sign in with the name <strong>Developer</strong>.</p>
+    <p>The Developer can do everything a Super Admin can, and sees new features before everybody else. Sign in with the name <strong>Developer</strong>.</p><Note tone="warn">Once added, no Super Admin can remove this account, you included.</Note>
     <Password label="Password" name="password" value={a} onChange={setA} autoComplete="new-password" hint={`At least ${min} characters. Use one that was never written in a chat or a message.`} /><Password label="Repeat password" value={b} onChange={setB} autoComplete="new-password" /></Form></Modal>;
 }
 export function EmployeeProfile() {
@@ -109,7 +109,6 @@ export function EmployeeProfile() {
     {can('employees.edit') && <Button variant="primary" onClick={() => nav(`/admin/employees/${id}/edit`)}>Edit employee</Button>}
     {session!.user.role === 'SUPER_ADMIN' && !sup && <Button onClick={() => open(d)}><LogIn className="size-4" />Open account</Button>}
     {can('employees.accounts') && (!d.main || d.id === session!.user.employeeId) && (!d.developer || (session!.user.main && !session!.user.developer)) && <Button onClick={() => setReset(true)}>Reset password</Button>}
-    {session!.user.main && !session!.user.developer && d.developer && <Button variant="danger" onClick={() => act('Remove the Developer?', 'The account is closed at once and signed out. You can add a new Developer later.', 'Remove Developer', 'super-admin', 'The Developer was removed.', { danger: true, reason: true, payload: { grant: false } })}>Remove Developer</Button>}
     {session!.user.main && sup && !d.main && !d.developer && <Button variant="danger" onClick={() => act('Remove Super Admin?', `${d.fullName} loses all administrator access at once and becomes an ordinary employee. Attendance and all other records are kept.`, 'Remove Super Admin', 'super-admin', 'Super Admin access removed.', { danger: true, reason: true, payload: { grant: false } })}>Remove Super Admin</Button>}
     {session!.user.main && !sup && d.status === 'ACTIVE' && <Button onClick={() => act('Make Super Admin?', `${d.fullName} can then do everything except add or remove Super Admins. They sign in again and set up an authenticator.`, 'Make Super Admin', 'super-admin', 'This person is now a Super Admin.', { reason: true, payload: { grant: true } })}>Make Super Admin</Button>}
     {can('employees.accounts') && d.lockedUntil && <Button onClick={() => act('Unlock account?', 'The employee can sign in again immediately.', 'Unlock', 'unlock', 'Account unlocked.')}>Unlock</Button>}
