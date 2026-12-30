@@ -10,4 +10,9 @@
 
 ## A new version of the app
 
-Raise `versionCode` and `versionName` in the manifest and the number in `MainActivity.java`, build, put the file in the download folder and raise `APP.version` in `frontend/src/app.tsx`. Older apps then show **Update app** on the sign-in page and at the top of every page. The running line on the sign-in page is a setting (Settings > School and branding).
+1. Raise `versionCode` and `versionName` in the manifest and the number in `MainActivity.java`, and build with the same signing key.
+2. Put the file at `frontend/public/app/Minaret-Staff.apk` and in the download folder, and raise `APP.version` in `frontend/src/app.tsx`.
+
+Older apps then show **Update app** on the sign-in page and at the top of every page; with the newest app there is no button. From 1.2 on, the button downloads the file from the portal and installs it (`Updater.java`). Android asks the person the first time; from Android 12 on it usually does not ask again. Versions 1.0 and 1.1 can only download it with the browser. Android accepts an update only with the same signature, so a changed file cannot replace the app.
+
+The running line on the sign-in page is a setting (Settings > School and branding).

@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import express from 'express';
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
 type Asset = { body: Buffer; gz?: Buffer; type: string };
 
 /** Every file is read once at start, so no request can reach anything else on the disk. */
@@ -29,6 +29,8 @@ export function website(root: string) {
     if (!['GET', 'HEAD'].includes(req.method)) return void res.status(405).end();
     if (req.path === '/robots.txt') return void res.type('text/plain').send('User-agent: *\nDisallow: /\n');
     if (req.path.startsWith('/assets/')) return files.has(req.path) ? send(req, res, req.path, 'public, max-age=31536000, immutable') : void res.status(404).end();
+    // An unknown file there must not answer with the website: the app would take the page for a new version.
+    if (req.path.startsWith('/app/')) return files.has(req.path) ? send(req, res.attachment(path.posix.basename(req.path)), req.path, 'no-cache') : void res.status(404).end();
     send(req, res, files.has(req.path) && !/^\/connect\./.test(req.path) ? req.path : '/index.html', 'no-cache');
   });
   return app;

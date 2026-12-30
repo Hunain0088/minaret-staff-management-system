@@ -34,6 +34,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 
 /** The staff portal in its own window. All rules, accounts and records stay on the server; the app keeps nothing but the browser's own storage. */
 public class MainActivity extends Activity {
@@ -44,10 +45,18 @@ public class MainActivity extends Activity {
   private String bridge;
   private boolean failed;
   private ValueCallback<Uri[]> picking;
+  private static WeakReference<MainActivity> open = new WeakReference<>(null);
+
+  /** Tells the page how the update of the app is going: loading, installing, confirm, cancelled, failed or newest. */
+  static void tell(final String state, final int percent) {
+    final MainActivity a = open.get(); if (a == null) return;
+    a.runOnUiThread(new Runnable() { @Override public void run() { if (!a.isDestroyed()) a.web.evaluateJavascript("window.minaretUpdate && window.minaretUpdate('" + state + "'," + percent + ")", null); } });
+  }
 
   @Override protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     setContentView(R.layout.main);
+    open = new WeakReference<>(this);
     home = Uri.parse(getString(R.string.address));
     bridge = read(R.raw.bridge);
     cover = findViewById(R.id.cover); progress = findViewById(R.id.progress); offline = findViewById(R.id.offline);
@@ -60,7 +69,7 @@ public class MainActivity extends Activity {
     s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(true); s.setGeolocationEnabled(false);
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.1");
+    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.2");
     CookieManager.getInstance().setAcceptCookie(true);
     CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
     web.addJavascriptInterface(new Bridge(), "MinaretApp");
@@ -116,8 +125,9 @@ public class MainActivity extends Activity {
     picking = null;
   }
 
-  /** What the page may ask of the phone: to save a file it has made, and to print. */
+  /** What the page may ask of the phone: to save a file it has made, to print, and to bring the app itself up to date. */
   private class Bridge {
+    @JavascriptInterface public void update() { Updater.start(MainActivity.this, home); }
     @JavascriptInterface public void save(String base64, String name, String type) {
       final String clean = name == null || name.trim().isEmpty() ? "minaret-file" : name.replaceAll("[^\\p{L}\\p{N} ._()-]", "_").replaceAll("^\\.+", "_");
       if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
