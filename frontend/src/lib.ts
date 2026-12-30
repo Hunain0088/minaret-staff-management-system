@@ -46,6 +46,27 @@ export const api = {
 export function saveBlob(b: Blob, name: string) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); }
 export const qs = (o: Record<string, unknown>) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); return p.toString(); };
 
+/** The server's change number, asked at most every two seconds for the whole page. Null when the server did not answer. */
+let asked = { at: 0, v: Promise.resolve(null as string | null) };
+export function pulse() {
+  if (Date.now() - asked.at > 2000) asked = { at: Date.now(), v: api.get<{ v: string }>('/pulse', { background: true, quiet: true }).then((x) => x.v, () => null) };
+  return asked.v;
+}
+/** Runs "f" every few seconds, but only when something changed on the server since the last time, and always the first time. */
+export function whenChanged(f: () => unknown, ms: number, o: { hidden?: boolean; also?: () => boolean } = {}) {
+  let seen = '', on = true;
+  const t = setInterval(async () => {
+    if (document.hidden && !o.hidden) return;
+    const v = await pulse(); if (!on || (v !== null && v === seen && !o.also?.())) return;
+    seen = v ?? ''; void f();
+  }, ms);
+  return () => { on = false; clearInterval(t); };
+}
+let touched = 0;
+for (const x of ['pointerdown', 'keydown']) addEventListener(x, () => { touched = Date.now(); }, { passive: true, capture: true });
+/** Some of what a page shows depends on the time of day. It is read again when it is old and somebody is there. */
+const OLD_MS = 10 * 60_000;
+
 export interface Loaded<T> { data: T | null; error: ApiError | null; loading: boolean; reload: () => Promise<void> }
 export function useLoad<T = any>(path: string | null, o: { every?: number } = {}): Loaded<T> {
   const [s, set] = useState<{ path: string | null; data: T | null; error: ApiError | null; loading: boolean }>({ path, data: null, error: null, loading: !!path });
@@ -56,7 +77,11 @@ export function useLoad<T = any>(path: string | null, o: { every?: number } = {}
     catch (e) { if (cur.current === path) set((p) => ({ path, data: background ? p.data : null, error: e as ApiError, loading: false })); }
   }, [path]);
   useEffect(() => { set((p) => ({ path, data: p.path?.split('?')[0] === path?.split('?')[0] ? p.data : null, error: null, loading: !!path })); void run(); }, [run, path]);
-  useEffect(() => { if (!o.every) return; const t = setInterval(() => { if (!document.hidden) void run(true); }, o.every); return () => clearInterval(t); }, [run, o.every]);
+  useEffect(() => {
+    if (!o.every) return;
+    let at = Date.now();
+    return whenChanged(() => { at = Date.now(); return run(true); }, o.every, { also: () => Date.now() - at > OLD_MS && Date.now() - touched < 60_000 });
+  }, [run, o.every]);
   return { ...s, reload: () => run() };
 }
 

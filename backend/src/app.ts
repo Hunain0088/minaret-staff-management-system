@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { pino } from 'pino';
 import { db } from './db.js';
 import { env, isCloud, isTest } from './env.js';
+import { pulse, watchChanges } from './lib/pulse.js';
 import { website } from './lib/website.js';
 import { AppError } from './lib/errors.js';
 import { clockHealth } from './lib/clock.js';
@@ -41,6 +42,9 @@ export function createApp() {
   const api = express.Router();
   api.use((_req, _res, next) => { if (maintenance.active) throw new AppError(503, 'MAINTENANCE', 'The system is being restored from a backup. Try again in a few minutes.'); next(); });
   api.use(rateLimit({ windowMs: 60_000, limit: isTest ? 100_000 : isCloud() ? 6000 : 600, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => ipKeyGenerator(req.clientIp || '0.0.0.0'), handler: (_q, r) => void r.status(429).json({ success: false, error: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests. Wait a minute and try again.' } }) }));
+  // Only a number, from memory. It says nothing about anybody and needs no session.
+  api.get('/pulse', (_req, res) => void res.json({ success: true, data: { v: pulse() } }));
+  api.use(watchChanges);
   api.use(requireNetwork, checkOrigin, express.json({ limit: '200kb' }));
   api.use('/public', publicRoutes);
   api.use('/auth', auth);

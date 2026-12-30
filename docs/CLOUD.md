@@ -10,6 +10,7 @@ One container on Railway serves the website and the API. The data is in PostgreS
 | Check-in and check-out | Same networks | Only from the school's public internet address, registered under IP & Network. Closed until one is registered |
 | Device check | Key, MAC address, approval | Key and approval (two devices for a Super Administrator, one for everybody else). No server on the internet can see a MAC address |
 | Passwords | Super Administrators can look up a copy | Off by default: nothing readable is stored. A Super Administrator can switch on an encrypted copy (System Settings > Security); switching it off erases all copies. Only a new one can be set |
+| Open pages | Read their data every 8 to 30 seconds | The same, but only when something changed (`lib/pulse.ts`), and the jobs run once an hour while nobody uses the portal, so that the database can sleep |
 | Backups | Files on the server | Made by itself every 24 hours, encrypted, on lasting storage of the website's host, apart from the database. Download by hand for a copy of your own |
 
 ## Setting it up

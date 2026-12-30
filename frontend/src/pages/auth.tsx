@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 // Bundled as well, so the logo also shows when the server refuses the network or cannot be reached.
 import officialLogo from '../assets/logo.png';
 import { KeyMissing, prove } from '../devicekey';
-import { api, ApiError, fmtDate, fmtTime, useLoad, useServerClock } from '../lib';
+import { api, ApiError, fmtDate, fmtTime, useLoad, useServerClock, whenChanged } from '../lib';
 import { appIsOld, AppUpdate, MustUpdate } from '../app';
 import { useSession, type Problem } from '../session';
 import { Button, Form, Load, Note, Password, Text } from '../ui';
@@ -109,7 +109,7 @@ function DeviceRequest() {
 }
 function Pending() {
   const { session, refresh } = useSession();
-  useEffect(() => { const t = setInterval(refresh, 3000); return () => clearInterval(t); }, [refresh]);
+  useEffect(() => whenChanged(refresh, 3000, { hidden: true }), [refresh]);
   return <><Progress at={2} /><Head title="Waiting for approval">{session!.device?.newAddress ? 'This is your registered device, but it has a new address on the Wi-Fi. ' : ''}A Super Administrator has been notified. Tell them this code. Keep this page open: when they approve, you are signed in automatically.</Head>
     <div className="navy frame mb-6 p-8 text-center"><p className="text-muted">Verification code</p><p className="figure mt-2 text-4xl tracking-[0.16em]" data-testid="code">{session!.device?.verificationCode}</p><p className="mt-4 flex items-center justify-center gap-2 text-muted"><Smartphone className="size-4" />{session!.device?.label}</p></div><p className="mb-6 flex items-center gap-3" role="status"><span className="gem animate-pulse" />Waiting for a Super Administrator</p></>;
 }
@@ -134,14 +134,14 @@ function Forgot({ onDone }: { onDone: (e?: ApiError) => void }) {
   useEffect(() => {
     if (!asked || end) return;
     let on = true;
-    const t = setInterval(async () => {
+    const stop = whenChanged(async () => {
       const r = await api.post('/auth/forgot/status', { token: asked.token }, { quiet: true }).catch(() => null);
       if (!on || !r || r.status === 'PENDING') return;
-      on = false; clearInterval(t);
+      on = false; stop();
       if (r.status !== 'APPROVED') return setEnd(r.status === 'REJECTED' ? 'Administration did not approve this request. Your old password still works.' : 'This request is no longer open. Send a new one.');
       try { await api.post('/auth/login', { employeeId: who, password: a }, { quiet: true }); clear(); await refresh(); onDone(); } catch (e) { onDone(e instanceof ApiError && SCREENS[e.code] ? e : undefined); }
-    }, 4000);
-    return () => { on = false; clearInterval(t); };
+    }, 4000, { hidden: true });
+    return () => { on = false; stop(); };
   }, [asked, end]);
   const back = <button onClick={() => onDone()} className="-ml-1 mb-5 flex min-h-9 items-center gap-1.5 rounded-lg px-1 text-[13px] font-[650] text-brand-ink hover:underline"><ArrowLeft className="size-4" />Back to sign in</button>;
   if (end) return <>{back}<Head title="Password not changed">{end}</Head><Button variant="primary" onClick={() => { setEnd(''); setAsked(null); }}>Try again</Button></>;

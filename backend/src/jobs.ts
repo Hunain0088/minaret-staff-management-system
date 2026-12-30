@@ -4,6 +4,7 @@ import { env, isCloud } from './env.js';
 import { finalizeAttendance, remindMissingCheckouts } from './lib/attendance.js';
 import { notifyAdmins, security } from './lib/audit.js';
 import { checkClock, isoWeekday, localDate, localInstant, now } from './lib/clock.js';
+import { changed, recentlyUsed } from './lib/pulse.js';
 import { getSettings, getState, setState } from './lib/settings.js';
 import { applyRetention, createBackup, maintenance } from './modules/backup.js';
 
@@ -42,12 +43,26 @@ export async function backupJob() {
   await applyRetention();
 }
 
+/**
+ * Each look at the database wakes it, and its free hours are limited. So the jobs run every 15 minutes while somebody uses the portal, when it is
+ * awake anyway, and otherwise once an hour. Nothing here is needed to the minute: finished days are closed correctly however late it happens.
+ */
+export const cloudDue = (sinceLast: number, inUse: boolean) => sinceLast >= (inUse ? 15 : 60) * 60_000 - 30_000;
+function cloudJobs(log: Logger, jobs: [string, () => Promise<unknown>][]) {
+  let last = -Infinity, busy = false;
+  const look = async () => {
+    if (busy || maintenance.active || !cloudDue(Date.now() - last, recentlyUsed(4 * 60_000))) return;
+    busy = true; last = Date.now();
+    for (const [name, fn] of jobs) try { await fn(); } catch (e) { log.error({ err: e }, `Job failed: ${name}`); }
+    busy = false; changed();
+  };
+  void look(); const t = setInterval(look, 60_000); return () => clearInterval(t);
+}
 export function startJobs(log: Logger) {
   const jobs: [string, number, () => Promise<unknown>][] = [
     ['close attendance days', 5, finalizeAttendance], ['check-out reminders', 5, remindMissingCheckouts], ['clock check', 5, clockJob], ['backup', 1, backupJob],
   ];
-  // Each look at the database wakes it. In the cloud its free hours are limited, and nothing here is needed to the minute.
-  if (isCloud()) for (const j of jobs) j[1] = 15;
+  if (isCloud()) return cloudJobs(log, jobs.map(([name, , fn]) => [name, fn]));
   const running = new Set<string>();
   const tick = (name: string, fn: () => Promise<unknown>) => async () => {
     if (running.has(name) || maintenance.active) return;
