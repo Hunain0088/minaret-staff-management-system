@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import officialLogo from '../assets/logo.png';
 import { KeyMissing, prove } from '../devicekey';
 import { api, ApiError, fmtDate, fmtTime, useLoad, useServerClock } from '../lib';
-import { AppUpdate } from '../app';
+import { appIsOld, AppUpdate, MustUpdate } from '../app';
 import { useSession, type Problem } from '../session';
 import { Button, Form, Load, Note, Password, Text } from '../ui';
 
@@ -165,12 +165,13 @@ function Mfa({ setup }: { setup?: boolean }) {
 }
 
 export function AuthFlow() {
-  const { session, problem, network, clear, reloadConfig, refresh, signOut } = useSession(), [local, setLocal] = useState<ApiError | null>(null), [forgot, setForgot] = useState(false);
+  const { session, problem, network, clear, reloadConfig, refresh, signOut, config } = useSession(), [local, setLocal] = useState<ApiError | null>(null), [forgot, setForgot] = useState(false);
   const retry = async () => { await reloadConfig(); await refresh(); };
   let view: ReactNode;
   if (network === 'blocked') view = <ProblemScreen p={{ code: 'NETWORK_UNAUTHORIZED', message: '' }} onBack={retry} />;
   else if (network === 'offline') view = <ProblemScreen p={{ code: 'OFFLINE', message: 'No answer from the school server.' }} onBack={retry} />;
   else if (local || problem) view = <ProblemScreen p={(local ?? problem)!} onBack={() => { setLocal(null); clear(); }} />;
+  else if (!session && appIsOld && config?.newestAppOnly !== false) view = <MustUpdate />;
   else if (!session) view = forgot ? <Forgot onDone={(e) => { setForgot(false); if (e) setLocal(e); }} /> : <Login onProblem={setLocal} onForgot={() => setForgot(true)} />;
   else view = { DEVICE_REQUEST: <DeviceRequest />, DEVICE_PENDING: <Pending />, DEVICE_ENROLL: <DeviceStep enroll />, DEVICE_VERIFY: <DeviceStep />, MFA_SETUP: <Mfa setup />, MFA_VERIFY: <Mfa />, FULL: null }[session.stage];
   // Every step after the password can be left again.

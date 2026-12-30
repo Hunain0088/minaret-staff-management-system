@@ -18,7 +18,7 @@ import { imageMime } from './employees.js';
 export const publicRoutes = Router();
 publicRoutes.get('/config', route(async () => {
   const s = await getSettings(), logo = await db.brandAsset.findUnique({ where: { key: 'logo' }, select: { updatedAt: true } });
-  return { organization: s.organization, branding: s.branding, logoVersion: logo?.updatedAt.getTime() ?? null, minPasswordLength: s.security.minPasswordLength, serverTime: now(), cloud: isCloud() };
+  return { organization: s.organization, branding: s.branding, logoVersion: logo?.updatedAt.getTime() ?? null, minPasswordLength: s.security.minPasswordLength, newestAppOnly: s.security.newestAppOnly, serverTime: now(), cloud: isCloud() };
 }));
 /** What the server sees as the visitor's own address. The school reads it here to register its connection. */
 publicRoutes.get('/address', route(async (req) => ({ ip: req.clientIp })));

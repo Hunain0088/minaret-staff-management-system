@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { api, ApiError, setCsrf, setHandlers, syncClock } from './lib';
+import { appIsOld } from './appversion';
 import { Form, Modal, Password, Text } from './ui';
 
-export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string; appNews?: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; cloud?: boolean }
+export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string; appNews?: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; newestAppOnly?: boolean; cloud?: boolean }
 export interface Session {
   stage: 'DEVICE_REQUEST' | 'DEVICE_PENDING' | 'DEVICE_ENROLL' | 'DEVICE_VERIFY' | 'MFA_SETUP' | 'MFA_VERIFY' | 'FULL'; csrfToken: string; serverTime: string; minPasswordLength: number;
   /** New features this person may already use. */
@@ -32,9 +33,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<Config | null>(null), [session, setSession] = useState<Session | null>(null), [ready, setReady] = useState(false), [problem, setProblem] = useState<Problem>(null), [network, setNetwork] = useState<Ctx['network']>('checking');
   const nav = useNavigate(), [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);
   const role = useRef<string>('');
+  /** An app that must be updated first does not sign in by itself either. */
+  const must = useRef(true);
   const again = useRef<Promise<boolean> | null>(null);
   /** A registered phone signs in by itself when the last session ran out. */
-  const byPhone = useCallback(() => (again.current ??= api.post('/auth/device/auto', {}, { quiet: true }).then((r) => !!r.signedIn, () => false).finally(() => { again.current = null; })), []);
+  const byPhone = useCallback(() => (appIsOld && must.current ? Promise.resolve(false) : again.current ??= api.post('/auth/device/auto', {}, { quiet: true }).then((r) => !!r.signedIn, () => false).finally(() => { again.current = null; })), []);
   const refresh = useCallback(async () => {
     try { const s = await api.get<Session>('/auth/session', { quiet: true }); setCsrf(s.csrfToken); syncClock(s.serverTime); role.current = s.user.role; setProblem(null); setSession(s); }
     catch (e) {
@@ -46,7 +49,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [byPhone]);
   const reloadConfig = useCallback(async () => {
-    try { const c = await api.get<Config & { serverTime: string }>('/public/config', { quiet: true }); syncClock(c.serverTime); paint(c.branding); setConfig(c); setNetwork('ok'); }
+    try { const c = await api.get<Config & { serverTime: string }>('/public/config', { quiet: true }); syncClock(c.serverTime); must.current = c.newestAppOnly !== false; paint(c.branding); setConfig(c); setNetwork('ok'); }
     catch (e) { setNetwork(e instanceof ApiError && e.code === 'NETWORK_UNAUTHORIZED' ? 'blocked' : 'offline'); }
   }, []);
   useEffect(() => {

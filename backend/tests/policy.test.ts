@@ -78,3 +78,7 @@ describe('general days in proportion, for all staff', () => {
     expect((await save({ defaultDays: 12 })).status).toBe(200); expect(await of('MES-0202')).toBe(9); await admin.phone.put(`/leaves/rules/${other}`, { rules: [{ leaveTypeId: casual, days: null, allowed: true, prorated: true }] }); expect(await db.leaveRule.count({ where: { departmentId: other } })).toBe(0);
   });
 });
+it('tells the app whether an old version may sign in', async () => {
+  expect((await t.phone.get('/public/config')).body.data.newestAppOnly).toBe(true); const { settings } = (await admin.phone.get('/settings')).body.data; await reauth(admin);
+  expect((await admin.phone.put('/settings', { ...settings, security: { ...settings.security, newestAppOnly: false } })).status).toBe(200); expect((await t.phone.get('/public/config')).body.data.newestAppOnly).toBe(false);
+});
