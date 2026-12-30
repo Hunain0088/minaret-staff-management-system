@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(true); s.setGeolocationEnabled(false);
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.4");
+    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.5");
     CookieManager.getInstance().setAcceptCookie(true);
     CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
     web.addJavascriptInterface(new Bridge(), "MinaretApp");
