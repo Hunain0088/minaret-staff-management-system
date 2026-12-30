@@ -1,10 +1,10 @@
 import { joiningChanged } from './leaves.js';
-import { DEVELOPER } from '../lib/features.js';
+import { DEVELOPER, needFeature } from '../lib/features.js';
 import { Router, type Request, type RequestHandler } from 'express';
 import { parse } from 'csv-parse/sync';
 import multer from 'multer';
 import { z } from 'zod';
-import { db, isConflict, Prisma, type Tx } from '../db.js';
+import { db, isConflict, lock, Prisma, type Tx } from '../db.js';
 import { audit, notify, security } from '../lib/audit.js';
 import { fromDbDate, localDate, now, toDbDate } from '../lib/clock.js';
 import { temporaryPassword } from '../lib/crypto.js';
@@ -68,7 +68,7 @@ employees.get('/export', can('employees.export'), route(async (req, res) => {
 }));
 
 async function nextCode(tx: Tx = db) {
-  const r = await tx.$queryRaw<{ n: number | null }[]>`SELECT max(substring("employeeCode" from 5)::int) AS n FROM "Employee" WHERE "employeeCode" ~ '^MES-[0-9]+$'`;
+  const r = await tx.$queryRaw<{ n: number | null }[]>`SELECT max(substring("employeeCode" from 5)::int) AS n FROM (SELECT "employeeCode" FROM "Employee" UNION ALL SELECT "employeeCode" FROM "DeletedAccount") x WHERE "employeeCode" ~ '^MES-[0-9]+$'`;
   return `MES-${String((r[0]?.n ?? 0) + 1).padStart(4, '0')}`;
 }
 employees.get('/next-code', can('employees.accounts', 'employees.create'), route(() => nextCode()));
@@ -261,6 +261,22 @@ employees.post('/:id/status', can('employees.accounts'), route(async (req) => {
       await tx.attendanceCorrectionRequest.updateMany({ where: { employeeId: e.id, status: 'PENDING' }, data: { status: 'CANCELLED' } });
     } else await notify(e.userId, { type: 'ACCOUNT_STATUS', title: `Account ${b.status.toLowerCase()}`, body: b.reason }, tx);
     await audit(req, { action: `ACCOUNT_${b.status}`, entity: 'Employee', entityId: e.id, reason: b.reason, detail: { employeeCode: e.employeeCode, previousStatus: e.user.status } }, tx);
+  });
+}));
+
+/** For good, with everything that belongs to the account. For people who worked at the school, archiving is the better way: it keeps the history in the reports. */
+employees.post('/:id/delete', needFeature('delete-account'), requireReauth, route(async (req) => {
+  const a = req.auth!; if (a.user.roleKey !== SUPER || a.viewer) throw forbidden('Only a Super Administrator can delete an account.');
+  const { reason, code } = body(req, z.object({ reason: zReason, code: z.string().max(20) })), e = await scopedEmployee(req, id(req));
+  if (e.userId === a.user.id) throw forbidden('You cannot delete your own account.');
+  if (e.user.roleKey === SUPER) throw forbidden('Remove the Super Administrator access first. Only the main Super Administrator can do that.');
+  if (code.trim().toUpperCase() !== e.employeeCode) throw bad(`Type the Employee ID ${e.employeeCode} to confirm.`);
+  await db.$transaction(async (tx) => {
+    await lock(tx, `attendance:${e.id}`); await lock(tx, `user:${e.userId}`);
+    const days = await tx.attendanceRecord.count({ where: { employeeId: e.id } }), [{ made }] = await tx.$queryRaw<{ made: string | null }[]>`SELECT msms_delete_account(${e.id}::uuid, ${a.user.id}::uuid, ${reason}, ${now()}::timestamptz)::text AS made`;
+    if (!made) throw conflict('This account was already deleted.');
+    await audit(req, { action: 'ACCOUNT_DELETED', entity: 'DeletedAccount', entityId: made, reason, detail: { employeeCode: e.employeeCode, fullName: e.fullName, attendanceDays: days } }, tx);
+    await security(req, 'ACCOUNT_DELETED', { severity: 'WARNING', identifier: e.employeeCode, detail: { by: a.employee.employeeCode } }, tx);
   });
 }));
 

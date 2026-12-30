@@ -568,6 +568,22 @@ model DeletedAttendance {
   @@index([date])
 }
 
+/// What stays of a deleted account. Nobody can change or remove it.
+model DeletedAccount {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeCode String
+  fullName     String
+  department   String?
+  joiningDate  DateTime @db.Date
+  attendance   Json
+  leaves       Json
+  reason       String
+  deletedById  String   @db.Uuid
+  deletedAt    DateTime @db.Timestamptz(3)
+
+  @@index([deletedAt])
+}
+
 model AttendanceCorrectionRequest {
   id                String            @id @default(uuid()) @db.Uuid
   employeeId        String            @db.Uuid
