@@ -21,7 +21,7 @@ Nobody can approve their own leave or correction. The other administrator must d
 
 **New login detected.** When someone signs in on a new phone or computer, a notice appears on every page of a Super Administrator. Ask the person for the code, then **Approve** or **Reject**. The old device keeps working until you approve; then it is signed out at once and the new one is signed in by itself.
 
-**Old password known.** Under **Forgot password?** a person enters the old password and a new one twice. On the registered device it works at once; elsewhere it becomes a request as below.
+**Old password known.** Under **Forgot password?** a person enters the old password and a new one twice. It works at once, without an approval, on any device. Signing in on a new device still needs one.
 
 **Forgot password.** The person chooses a new password on the sign-in page and tells you the code. The same kind of notice appears: compare the code, then Approve. You can also set a password yourself on the Accounts page. A Super Administrator who forgot the own password uses ADMIN-TOOLS, option 3 (`recover-account`).
 

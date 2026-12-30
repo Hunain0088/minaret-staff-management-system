@@ -300,17 +300,15 @@ auth.post('/forgot', forgotLimiter, route(async (req) => {
   return { token, code };
 }));
 /**
- * The person still knows the old password. On the registered device the new one works at once. Anywhere else the old password alone is
- * not enough to change it, because somebody who learned it could lock the owner out: there the answer says that an approval is needed.
+ * The person still knows the old password, so the new one works at once, on any device and without an approval: the school decided this.
+ * It opens nothing by itself: signing in on a device that is not registered still needs an approval. Super Administrators need their registered device.
  */
 auth.post('/forgot/change', loginLimiter, route(async (req) => {
   const b = body(req, z.object({ employeeId: z.string().trim().min(1, 'Enter your name or Employee ID').max(100), oldPassword: z.string().min(1, 'Enter your old password').max(200), newPassword: z.string().max(200) }));
   const emp = await checkCredentials(req, b.employeeId, b.oldPassword), { user } = emp;
   await checkNewPassword(b.newPassword, user, emp.employeeCode, emp.fullName, user.roleKey);
-  if (!(await db.device.count({ where: { userId: user.id, status: 'ACTIVE', tokenHash: { in: deviceTokens(req).map(sha256) } } }))) {
-    if (user.roleKey === SUPER) throw forbidden('A Super Administrator changes the password on a registered device.', 'NOT_REGISTERED');
-    return { changed: false };
-  }
+  const known = !!(await db.device.count({ where: { userId: user.id, status: 'ACTIVE', tokenHash: { in: deviceTokens(req).map(sha256) } } }));
+  if (!known && user.roleKey === SUPER) throw forbidden('A Super Administrator changes the password on a registered device.', 'NOT_REGISTERED');
   const stored = await storedPassword(b.newPassword, user.roleKey);
   await db.$transaction(async (tx) => {
     await lock(tx, `user:${user.id}`);
@@ -319,7 +317,7 @@ auth.post('/forgot/change', loginLimiter, route(async (req) => {
     if (!count) throw conflict('The password was changed a moment ago. Sign in with the new one.');
     await tx.passwordRequest.updateMany({ where: { userId: user.id, status: 'PENDING' }, data: { status: 'CANCELLED', passwordHash: null, passwordEnc: null } });
     await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Your password was changed. Sign in with the new one.' } });
-    await security(req, 'PASSWORD_CHANGED', { userId: user.id, identifier: emp.employeeCode, detail: { cause: 'With the old password, on the sign-in page' } }, tx);
+    await security(req, 'PASSWORD_CHANGED', { userId: user.id, identifier: emp.employeeCode, ...(known ? {} : { severity: 'WARNING' as const }), detail: { cause: `With the old password, on the sign-in page${known ? '' : ', on a device that is not registered'}` } }, tx);
     await notify(user.id, { type: 'PASSWORD_CHANGED', title: 'Password changed', body: 'Your password was changed. Tell administration immediately if this was not you.' }, tx);
   });
   return { changed: true };

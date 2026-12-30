@@ -80,9 +80,11 @@ describe('new password with the old one on the sign-in page', () => {
     expect((await change(e.phone, e)).body.data).toEqual({ changed: true }); expect((await e.phone.get('/employees/me')).status).toBe(401);
     expect((await e.phone.login(e.code, e.password)).status).toBe(401); e.password = NEW; expect((await e.phone.signIn(e)).body.data.stage).toBe('FULL');
   });
-  it('changes nothing on another device: that needs an approval', async () => {
-    const e = await enroll(await makeEmployee('MES-0321'), approve), before = (await db.user.findUniqueOrThrow({ where: { id: e.userId } })).passwordHash;
-    expect((await change(new Phone(), e)).body.data).toEqual({ changed: false }); expect((await db.user.findUniqueOrThrow({ where: { id: e.userId } })).passwordHash).toBe(before); expect((await e.phone.get('/employees/me')).status).toBe(200);
+  it('works at once on another device too, but opens nothing there', async () => {
+    const e = await enroll(await makeEmployee('MES-0321'), approve), x = new Phone(), asked = await db.passwordRequest.count();
+    expect((await change(x, e)).body.data).toEqual({ changed: true }); expect(await db.passwordRequest.count()).toBe(asked); expect((await e.phone.get('/employees/me')).status).toBe(401); expect((await x.get('/employees/me')).status).toBe(401);
+    expect((await x.login(e.code, NEW)).body.data.stage).toBe('DEVICE_REQUEST'); e.password = NEW; expect((await e.phone.signIn(e)).body.data.stage).toBe('FULL');
+    expect(await db.securityEvent.count({ where: { type: 'PASSWORD_CHANGED', severity: 'WARNING', userId: e.userId } })).toBe(1);
     expect(err(await change(new Phone(), main))).toBe('NOT_REGISTERED'); expect(err(await change(new Phone(), { ...e, code: 'MES-9999' }))).toBe('INVALID_CREDENTIALS');
   });
   it('counts wrong old passwords towards the lock', async () => { const e = await enroll(await makeEmployee('MES-0322'), approve); let r: any; for (let i = 0; i < 5; i++) r = await change(new Phone(), e, { oldPassword: 'Not-The-Old-1' }); expect(err(r)).toBe('ACCOUNT_LOCKED'); expect(err(await change(new Phone(), e))).toBe('ACCOUNT_LOCKED'); });
