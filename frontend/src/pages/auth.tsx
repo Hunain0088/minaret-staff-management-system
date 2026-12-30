@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import officialLogo from '../assets/logo.png';
 import { KeyMissing, prove } from '../devicekey';
 import { api, ApiError, fmtDate, fmtTime, useLoad, useServerClock } from '../lib';
+import { AppUpdate } from '../app';
 import { useSession, type Problem } from '../session';
 import { Button, Form, Load, Note, Password, Text } from '../ui';
 
@@ -83,7 +84,7 @@ const Progress = ({ at }: { at: number }) => <ol className="mb-8 grid grid-cols-
 function Login({ onProblem, onForgot }: { onProblem: (p: ApiError) => void; onForgot: () => void }) {
   const { refresh, clear } = useSession(), [employeeId, setId] = useState(''), [password, setP] = useState('');
   useEffect(() => { document.title = 'Sign in | Minaret Staff Portal'; }, []);
-  return <><Eyebrow>Staff access</Eyebrow><Head title="Welcome back.">Sign in to your Minaret staff account.</Head>
+  return <><AppUpdate /><Eyebrow>Staff access</Eyebrow><Head title="Welcome back.">Sign in to your Minaret staff account.</Head>
     <Form submit="Sign in" wide onSubmit={async () => { try { await api.post('/auth/login', { employeeId, password }, { quiet: true }); clear(); await refresh(); } catch (e) { if (e instanceof ApiError && SCREENS[e.code]) return onProblem(e); setP(''); throw e; } }}>
       <Text label="Name or Employee ID" name="employeeId" value={employeeId} onChange={setId} placeholder="Your full name or MES-0001" autoComplete="username" autoCapitalize="words" spellCheck={false} autoFocus /><Password name="password" value={password} onChange={setP} placeholder="Enter your password" autoComplete="current-password" /></Form>
     <p className="mt-4 flex justify-between gap-4 text-[13px]"><button onClick={onForgot} className="font-[650] text-brand-ink hover:underline">Forgot password?</button><Link to="/policies/privacy" className="font-[650] text-brand-ink hover:underline">Privacy policy</Link></p></>;

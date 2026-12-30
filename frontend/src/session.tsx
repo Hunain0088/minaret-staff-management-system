@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { api, ApiError, setCsrf, setHandlers, syncClock } from './lib';
 import { Form, Modal, Password, Text } from './ui';
 
-export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; cloud?: boolean }
+export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string; appNews?: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; cloud?: boolean }
 export interface Session {
   stage: 'DEVICE_REQUEST' | 'DEVICE_PENDING' | 'DEVICE_ENROLL' | 'DEVICE_VERIFY' | 'MFA_SETUP' | 'MFA_VERIFY' | 'FULL'; csrfToken: string; serverTime: string; minPasswordLength: number;
   /** New features this person may already use. */
