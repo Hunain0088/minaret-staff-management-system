@@ -21,7 +21,7 @@ export function prompt() {
 /** The first Super Administrator, step by step: account, sign-in in the browser, and approval of this computer with its code. */
 export async function welcome(open: () => void) {
   const { db } = await import('../db.js'), { SUPER } = await import('../lib/permissions.js');
-  const admin = () => db.user.findFirst({ where: { roleKey: SUPER }, include: { employee: true, devices: true }, orderBy: { superAdminSlot: 'asc' } });
+  const admin = () => db.user.findFirst({ where: { roleKey: SUPER, superAdminSlot: { in: [1, 2] } }, include: { employee: true, devices: true }, orderBy: { superAdminSlot: 'asc' } });
   let a = await admin(); if (a?.devices.some((d) => ['APPROVED', 'ACTIVE'].includes(d.status))) { await db.$disconnect(); return false; }
   const io = prompt();
   try {

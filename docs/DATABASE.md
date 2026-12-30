@@ -42,7 +42,7 @@ Standing alone: `AuthorizedNetwork`, `Announcement`, `SecurityEvent`, `AuditLog`
 
 | Rule | How |
 |---|---|
-| At most two Super Administrators | Unique slot 1 or 2, tied to the role by a check |
+| At most two Super Administrators | Unique slot 1 or 2 (0 is the Developer), tied to the role by a check |
 | One live device per account | Partial unique index |
 | One active session per account | Partial unique index |
 | One attendance record per employee per day | Unique key |

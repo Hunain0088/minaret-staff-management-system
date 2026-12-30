@@ -1,3 +1,4 @@
+import { DEVELOPER } from '../lib/features.js';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { db, Prisma } from '../db.js';
@@ -102,7 +103,8 @@ dashboard.get('/admin', can('attendance.view'), route(async (req) => {
   const a = req.auth!, scope = inScope(a), today = localDate(), isSuper = a.user.roleKey === SUPER, from = addDays(today, -29);
   const [board, byStatus, trend, events, pendingLeaves, pendingCorrections] = await Promise.all([
     dayBoard(today, scope),
-    db.employee.findMany({ where: scope, select: { user: { select: { status: true } } } }),
+    // The Developer is not staff of the school.
+    db.employee.findMany({ where: scope, select: { user: { select: { status: true, superAdminSlot: true } } } }).then((l) => l.filter((e) => e.user.superAdminSlot !== DEVELOPER)),
     db.attendanceRecord.groupBy({ by: ['date', 'status'], where: { date: { gte: toDbDate(from), lt: toDbDate(today) }, employee: scope }, _count: true }),
     db.attendanceEvent.findMany({ where: { type: { in: ['CHECK_IN', 'CHECK_OUT'] }, record: { employee: scope } }, include: { record: { include: { employee: true } } }, orderBy: { occurredAt: 'desc' }, take: 8 }),
     db.leaveRequest.count({ where: { status: 'PENDING', employee: scope } }),
@@ -121,7 +123,7 @@ dashboard.get('/admin', can('attendance.view'), route(async (req) => {
     const since = localInstant(today, '00:00'), blocked = { createdAt: { gte: since }, type: { in: ['UNAUTHORIZED_DEVICE_ATTEMPT', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_NETWORK_ATTEMPT'] } };
     const [pendingDevices, unauthorized, sessions, networks, supers, alerts, activity, unassigned, logo] = await Promise.all([
       db.device.count({ where: { OR: [{ status: 'PENDING' }, { newState: 'PENDING' }] } }), db.securityEvent.count({ where: { ...blocked, type: { in: ['UNAUTHORIZED_DEVICE_ATTEMPT', 'LOGIN_FAILED', 'UNAUTHORIZED_NETWORK_ATTEMPT'] } } }), db.session.count({ where: { stage: 'FULL', revokedAt: null, expiresAt: { gt: now() } } }),
-      db.authorizedNetwork.count({ where: { enabled: true, kind: 'ALLOW' } }), db.user.count({ where: { roleKey: SUPER, status: 'ACTIVE' } }),
+      db.authorizedNetwork.count({ where: { enabled: true, kind: 'ALLOW' } }), db.user.count({ where: { superAdminSlot: { in: [1, 2] }, status: 'ACTIVE' } }),
       db.securityEvent.findMany({ where: { severity: { in: ['WARNING', 'CRITICAL'] } }, orderBy: { createdAt: 'desc' }, take: 6 }), db.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 6 }), Promise.resolve(count('UNASSIGNED')), db.brandAsset.count({ where: { key: 'logo' } }),
     ]);
     const policies = await db.policy.count({ where: { approvedAt: null } });

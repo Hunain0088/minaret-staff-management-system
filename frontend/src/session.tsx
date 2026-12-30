@@ -6,13 +6,17 @@ import { Form, Modal, Password, Text } from './ui';
 export interface Config { organization: { name: string; contactPhone: string; contactEmail: string; contactNote: string }; branding: { primary: string; accent: string }; logoVersion: number | null; minPasswordLength?: number; cloud?: boolean }
 export interface Session {
   stage: 'DEVICE_REQUEST' | 'DEVICE_PENDING' | 'DEVICE_ENROLL' | 'DEVICE_VERIFY' | 'MFA_SETUP' | 'MFA_VERIFY' | 'FULL'; csrfToken: string; serverTime: string; minPasswordLength: number;
-  user: { main?: boolean; id: string; employeeId: string; employeeCode: string; fullName: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'; permissions: string[]; attendanceExempt: boolean; category: string; designation: string | null }; replaces?: string | null; viewer?: { fullName: string; employeeCode: string } | null; device: { label: string; newAddress?: boolean; verificationCode?: string } | null;
+  /** New features this person may already use. */
+  features?: string[];
+  user: { main?: boolean; developer?: boolean; id: string; employeeId: string; employeeCode: string; fullName: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'; permissions: string[]; attendanceExempt: boolean; category: string; designation: string | null }; replaces?: string | null; viewer?: { fullName: string; employeeCode: string } | null; device: { label: string; newAddress?: boolean; verificationCode?: string } | null;
 }
 export type Problem = { code: string; message: string } | null;
 interface Ctx { config: Config | null; session: Session | null; ready: boolean; problem: Problem; network: 'checking' | 'ok' | 'blocked' | 'offline'; refresh: () => Promise<void>; reloadConfig: () => Promise<void>; signOut: () => Promise<void>; clear: () => void; can: (...p: string[]) => boolean }
 const C = createContext<Ctx>(null!);
 export const useSession = () => useContext(C);
 
+/** True when this person may use a feature that is not released to everybody yet. */
+export const useFeature = (key: string) => !!useSession().session?.features?.includes(key);
 /** Only administrators take lists out as files, and not while looking at somebody else's account. */
 export const useMayDownload = () => { const s = useSession().session; return !!s && s.user.role !== 'EMPLOYEE' && !s.viewer; };
 export const luminance = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };

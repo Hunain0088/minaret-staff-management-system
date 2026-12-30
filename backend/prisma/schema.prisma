@@ -190,6 +190,7 @@ model User {
   id                    String                @id @default(uuid()) @db.Uuid
   roleKey               String
   /// 1 or 2 for the two Super Administrators, null for everyone else. Unique + CHECK enforce the limit of two.
+  /// 0 the Developer, 1 the main Super Administrator, 2 the other one.
   superAdminSlot        Int?                  @unique
   status                AccountStatus         @default(ACTIVE)
   passwordHash          String

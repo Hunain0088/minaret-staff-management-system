@@ -10,6 +10,7 @@ import { now } from '../lib/clock.js';
 import { decrypt, dummyHash, encrypt, hashPassword, newTotpSecret, outdatedHash, randomToken, sha256, verificationCode, verifyPassword, verifyTotp } from '../lib/crypto.js';
 import { AppError, bad, conflict, forbidden } from '../lib/errors.js';
 import { SUPER } from '../lib/permissions.js';
+import { DEVELOPER, featuresOf } from '../lib/features.js';
 import { addressChanged, checkAddress, macOf, takenBy } from '../lib/mac.js';
 import { checkPasswordRules, storedPassword } from '../lib/passwords.js';
 import { isAuthorizedIp } from '../lib/net.js';
@@ -179,7 +180,8 @@ async function describe(req: Request) {
   return {
     stage: a.session.stage, csrfToken: a.session.csrfToken, serverTime: now(), idleMinutes: cfg.security.idleMinutes,
     minPasswordLength: cfg.security.minPasswordLength,
-    user: { main: a.user.superAdminSlot === 1 && !a.viewer, id: a.user.id, employeeId: a.employee.id, employeeCode: a.employee.employeeCode, fullName: a.employee.fullName, role: a.user.roleKey, permissions: full ? [...a.permissions] : [], attendanceExempt: a.employee.attendanceExempt, category: a.employee.category, designation: full && a.employee.designationId ? (await db.designation.findUnique({ where: { id: a.employee.designationId } }))?.name ?? null : null },
+    features: full ? await featuresOf(a) : [],
+    user: { main: (a.user.superAdminSlot === 1 || a.user.superAdminSlot === DEVELOPER) && !a.viewer, developer: a.user.superAdminSlot === DEVELOPER && !a.viewer, id: a.user.id, employeeId: a.employee.id, employeeCode: a.employee.employeeCode, fullName: a.employee.fullName, role: a.user.roleKey, permissions: full ? [...a.permissions] : [], attendanceExempt: a.employee.attendanceExempt, category: a.employee.category, designation: full && a.employee.designationId ? (await db.designation.findUnique({ where: { id: a.employee.designationId } }))?.name ?? null : null },
     viewer: a.viewer ? { fullName: a.viewer.employee.fullName, employeeCode: a.viewer.employee.employeeCode } : null,
     replaces: replaces?.label ?? null,
     device: device && { label: device.label, status: device.status, verificationCode: device.status === 'PENDING' ? device.request?.verificationCode : device.newState === 'PENDING' ? device.newCode : undefined, newAddress: device.newState === 'PENDING' },

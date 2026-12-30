@@ -1,3 +1,4 @@
+import { developer } from './modules/developer.js';
 import express from 'express';
 import { parseCookie } from 'cookie';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
@@ -56,6 +57,7 @@ export function createApp() {
   api.use('/logs', logs);
   api.use('/settings', settings);
   api.use('/backups', backups);
+  api.use('/developer', developer);
   api.use(() => { throw new AppError(404, 'NOT_FOUND', 'This address does not exist.'); });
   app.use('/api', api);
   if (env.WEB_DIR) app.use(website(env.WEB_DIR));
