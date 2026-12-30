@@ -10,8 +10,6 @@ export const settingsSchema = z.object({
     name: z.string().min(2).max(120).default('Minaret Education System'),
     contactPhone: z.string().max(60).default(''),
     contactEmail: z.string().max(120).default(''),
-    /** Runs along the top of the sign-in page in the app. Everybody can read it. Empty: no line, except when a newer app is out. */
-    appNews: z.string().max(200).default('New update: attendance from your phone, leave requests and your monthly report in one app.'),
     contactNote: z.string().max(500).default('Visit the administration office during school hours.'),
   }).prefault({}),
   branding: z.object({

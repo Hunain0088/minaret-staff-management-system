@@ -18,7 +18,7 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22-alpine3.23
 # The backup programs may be newer than the database, never older.
 RUN apk add --no-cache postgresql18-client ca-certificates su-exec tini tzdata
-ENV NODE_ENV=production NODE_OPTIONS="--enable-source-maps --max-old-space-size=320"
+ENV NODE_ENV=production NODE_OPTIONS="--enable-source-maps --max-old-space-size=180"
 WORKDIR /app
 COPY --from=api /app/node_modules ./node_modules
 COPY --from=api /app/dist ./dist

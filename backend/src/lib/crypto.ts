@@ -13,8 +13,14 @@ export function safeEqual(a: string, b: string) {
 const ARGON = { type: argon2.argon2id, memoryCost: 47_104, timeCost: 1, parallelism: 1 } as const;
 /** Made with other settings by an earlier version: replaced at the next sign-in. */
 export const outdatedHash = (hash: string) => argon2.needsRehash(hash, ARGON);
-export const hashPassword = (p: string) => argon2.hash(p, ARGON);
-export const verifyPassword = (hash: string, p: string) => argon2.verify(hash, p).catch(() => false);
+/** Each check needs 46 MB. When everybody signs in at once they take turns, so that a small server does not run out of memory. */
+let free = 2; const waiting: (() => void)[] = [];
+async function inTurn<T>(f: () => Promise<T>): Promise<T> {
+  if (free > 0) free--; else await new Promise<void>((go) => { waiting.push(go); });
+  try { return await f(); } finally { const next = waiting.shift(); if (next) next(); else free++; }
+}
+export const hashPassword = (p: string) => inTurn(() => argon2.hash(p, ARGON));
+export const verifyPassword = (hash: string, p: string) => inTurn(() => argon2.verify(hash, p)).catch(() => false);
 /** Verified when the Employee ID does not exist, so both cases take the same time. */
 export const dummyHash = hashPassword(randomToken());
 

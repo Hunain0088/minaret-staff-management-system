@@ -1,7 +1,6 @@
 import { Download, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { APP, appIsOld, appVersion } from './appversion';
-import { useSession } from './session';
 
 export { appIsOld } from './appversion';
 /** The running line. A touch stops it and starts it again; without motion the text stands still. */
@@ -19,11 +18,10 @@ function UpdateButton({ small }: { small?: boolean }) {
   if (!itself) return <a href={APP.byHand} className={cls}><Download className="size-4" />Update app</a>;
   return <div className={small ? 'flex flex-wrap items-center gap-2' : 'grid gap-2'}><button type="button" disabled={busy} className={cls} onClick={() => { setAt({ step: 'loading', percent: 0 }); window.MinaretApp!.update!(); }}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{at?.step === 'loading' ? `Updating, ${at.percent}%` : at?.step === 'installing' ? 'Installing' : at ? 'Try again' : 'Update app'}</button>{say && <p role="status" className={`text-[13px] ${small ? '' : 'text-center text-muted'}`}>{say}{at?.step === 'failed' && <> <a href={APP.byHand} className="font-semibold underline">Or download it by hand</a>.</>}</p>}</div>;
 }
-/** On the sign-in page, only inside the app. The button is there only while a newer app is out. */
+/** On the sign-in page, only inside the app. The running line and the button are there only while a newer app is out. */
 export function AppUpdate() {
-  const { config } = useSession(); if (!appVersion) return null;
-  const news = appIsOld ? `New update: Minaret Staff app ${APP.version} is ready. Press Update app.` : config?.organization.appNews?.trim();
-  return <div className="mb-7 grid gap-3">{news && <Ticker text={news} />}{appIsOld && <UpdateButton />}<p className="text-center text-[13px] text-muted">App version {appVersion}</p></div>;
+  if (!appVersion) return null;
+  return <div className="mb-7 grid gap-3">{appIsOld && <><Ticker text={`New update: Minaret Staff app ${APP.version} is ready. Press Update app.`} /><UpdateButton /></>}<p className="text-center text-[13px] text-muted">App version {appVersion}</p></div>;
 }
 /** Instead of the sign-in form while the app is old. Whoever is signed in already goes on until the session ends. */
 export const MustUpdate = () => <div><div className="mb-7"><Ticker text={`New update: Minaret Staff app ${APP.version} is ready. Press Update app.`} /></div><h1 className="!text-[29px]">Update the app first</h1><p className="mb-6 mt-2.5 leading-[1.55] text-muted">A new version is out. You can sign in again as soon as the app is updated. Your account and your attendance stay as they are.</p><UpdateButton /><p className="mt-4 text-center text-[13px] text-muted">Your version {appVersion}, newest version {APP.version}</p></div>;
