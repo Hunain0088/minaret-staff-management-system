@@ -67,3 +67,14 @@ describe('leave of each person', () => {
   });
   it('comes as an Excel file for administration', async () => { const r = await admin.phone.get('/leaves/people/export?year=2026'); expect(r.status).toBe(200); expect(r.headers['content-type']).toContain('spreadsheet'); expect((await t.phone.get('/leaves/people/export')).status).toBe(403); });
 });
+describe('general days in proportion, for all staff', () => {
+  const save = (o: object) => admin.phone.put(`/leaves/types/${casual}`, { name: 'Casual Leave', tracksBalance: true, active: true, ...o }), of = async (code: string, year = 2026) => (await admin.phone.get(`/leaves/people?year=${year}`)).body.data.people.find((p: any) => p.employeeCode === code).leave[casual].allocated;
+  it('reaches people in other departments and without one, now and later, but not a department with days of its own', async () => {
+    const other = (await db.department.create({ data: { name: 'Accounts' } })).id, a = await makeEmployee('MES-0201', { departmentId: other }), b = await makeEmployee('MES-0202'); await db.employee.update({ where: { id: a.id }, data: { joiningDate: new Date('2026-12-29') } }); await db.employee.update({ where: { id: b.id }, data: { joiningDate: new Date('2026-04-10') } });
+    await db.leaveBalance.create({ data: { employeeId: b.id, leaveTypeId: casual, year: 2026, allocated: 0 } }); const mine = await of('MES-0100');
+    expect((await save({ defaultDays: 12, prorated: true })).status).toBe(200); expect([await of('MES-0201'), await of('MES-0202'), await of('MES-0201', 2027)]).toEqual([1, 9, 12]); expect(await of('MES-0100')).toBe(mine);
+    await db.employee.update({ where: { id: a.id }, data: { departmentId: (await db.department.create({ data: { name: 'New' } })).id } }); expect(await of('MES-0201')).toBe(1);
+    // A form that does not mention it leaves it as it is; a rule that says the same as the general days is not kept.
+    expect((await save({ defaultDays: 12 })).status).toBe(200); expect(await of('MES-0202')).toBe(9); await admin.phone.put(`/leaves/rules/${other}`, { rules: [{ leaveTypeId: casual, days: null, allowed: true, prorated: true }] }); expect(await db.leaveRule.count({ where: { departmentId: other } })).toBe(0);
+  });
+});

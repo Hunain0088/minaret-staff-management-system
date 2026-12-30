@@ -37,7 +37,7 @@ export function dueDays(days: number, prorated: boolean, joined: Date, year: num
 /** What a department gets of a leave type: its own rule, or else the general one. */
 async function ruleFor(tx: Tx, type: LeaveType, departmentId: string | null) {
   const r = departmentId ? await tx.leaveRule.findUnique({ where: { leaveTypeId_departmentId: { leaveTypeId: type.id, departmentId } } }) : null;
-  return { days: r?.days ?? type.defaultDays, prorated: r?.prorated ?? false, allowed: type.active && (r?.allowed ?? true) };
+  return { days: r?.days ?? type.defaultDays, prorated: r?.prorated ?? type.prorated, allowed: type.active && (r?.allowed ?? true) };
 }
 async function balance(tx: Tx, e: Member, type: LeaveType, year: number) {
   const key = { employeeId: e.id, leaveTypeId: type.id, year }, found = await tx.leaveBalance.findUnique({ where: { employeeId_leaveTypeId_year: key } });
@@ -54,7 +54,7 @@ async function balances(e: Member, year: number) {
   ]);
   // A type that this department does not have disappears, unless something was already used or is waiting.
   return types.filter((t) => rules.find((r) => r.leaveTypeId === t.id)?.allowed !== false || rows.some((r) => r.leaveTypeId === t.id && r.used) || pending.some((p) => p.leaveTypeId === t.id)).map((t) => {
-    const b = rows.find((r) => r.leaveTypeId === t.id), rule = rules.find((r) => r.leaveTypeId === t.id), allocated = b?.allocated ?? dueDays(rule?.days ?? t.defaultDays, rule?.prorated ?? false, e.joiningDate, year), used = b?.used ?? 0;
+    const b = rows.find((r) => r.leaveTypeId === t.id), rule = rules.find((r) => r.leaveTypeId === t.id), allocated = b?.allocated ?? dueDays(rule?.days ?? t.defaultDays, rule?.prorated ?? t.prorated, e.joiningDate, year), used = b?.used ?? 0;
     return { leaveTypeId: t.id, name: t.name, allowed: rule?.allowed ?? true, tracksBalance: t.tracksBalance, allocated, used, pending: pending.find((p) => p.leaveTypeId === t.id)?._sum.days ?? 0, remaining: t.tracksBalance ? allocated - used : null };
   });
 }
@@ -64,11 +64,28 @@ const view = (l: any) => ({
 });
 const zYear = z.object({ year: z.coerce.number().int().min(2000).max(2100).default(() => Number(localDate().slice(0, 4))) });
 
-leaves.get('/types', route(() => db.leaveType.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true, active: true } })));
+leaves.get('/types', route(() => db.leaveType.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true, prorated: true, active: true } })));
+/** This year's allocations follow a change of the days, except those set by hand for one person. Returns how many keep the old number because more is already used. */
+async function follow(tx: Tx, leaveTypeId: string, year: number, employee: Prisma.EmployeeWhereInput, was: { days: number; prorated: boolean }, now: { days: number; prorated: boolean }) {
+  let kept = 0;
+  if (was.days === now.days && was.prorated === now.prorated) return kept;
+  for (const x of await tx.leaveBalance.findMany({ where: { leaveTypeId, year, employee }, include: { employee: { select: { joiningDate: true } } } })) {
+    const old = dueDays(was.days, was.prorated, x.employee.joiningDate, year), due = dueDays(now.days, now.prorated, x.employee.joiningDate, year);
+    if (x.allocated !== old || old === due) continue;
+    if (x.used > due) kept++; else await tx.leaveBalance.update({ where: { id: x.id }, data: { allocated: due } });
+  }
+  return kept;
+}
 const saveType = (rid: boolean) => route(async (req) => {
-  const b = body(req, z.object({ name: z.string().trim().min(2).max(60), tracksBalance: z.boolean(), defaultDays: z.number().int().min(0).max(365), active: z.boolean().default(true) }));
+  const b = body(req, z.object({ name: z.string().trim().min(2).max(60), tracksBalance: z.boolean(), defaultDays: z.number().int().min(0).max(365), prorated: z.boolean().optional(), active: z.boolean().default(true) }));
   try {
-    const t = rid ? await db.leaveType.update({ where: { id: id(req) }, data: b }) : await db.leaveType.create({ data: b });
+    const t = await db.$transaction(async (tx) => {
+      const old = rid ? await tx.leaveType.findUnique({ where: { id: id(req) }, include: { rules: true } }) : null; if (rid && !old) throw notFound('Leave type');
+      const row = old ? await tx.leaveType.update({ where: { id: old.id }, data: b }) : await tx.leaveType.create({ data: b });
+      // Departments with days of their own do not follow the general ones.
+      if (old) await follow(tx, old.id, Number(localDate().slice(0, 4)), { OR: [{ departmentId: null }, { departmentId: { notIn: old.rules.map((r) => r.departmentId) } }] }, { days: old.defaultDays, prorated: old.prorated }, { days: row.defaultDays, prorated: row.prorated });
+      return row;
+    });
     await audit(req, { action: rid ? 'LEAVE_TYPE_UPDATED' : 'LEAVE_TYPE_CREATED', entity: 'LeaveType', entityId: t.id, detail: b });
     return { id: t.id };
   } catch (e) { if (isConflict(e)) throw conflict(`"${b.name}" already exists.`); throw e; }
@@ -78,7 +95,7 @@ leaves.put('/types/:id', can('leaves.allocate'), saveType(true));
 
 /** Every department with its own days for each leave type. */
 leaves.get('/rules', can('leaves.allocate'), route(async (req) => {
-  const see = req.auth!.departments, [types, departments, rules] = await Promise.all([db.leaveType.findMany({ where: { active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true } }), db.department.findMany({ where: { active: true, id: see === 'ALL' ? undefined : { in: see } }, orderBy: { name: 'asc' }, select: { id: true, name: true } }), db.leaveRule.findMany()]);
+  const see = req.auth!.departments, [types, departments, rules] = await Promise.all([db.leaveType.findMany({ where: { active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, tracksBalance: true, defaultDays: true, prorated: true } }), db.department.findMany({ where: { active: true, id: see === 'ALL' ? undefined : { in: see } }, orderBy: { name: 'asc' }, select: { id: true, name: true } }), db.leaveRule.findMany()]);
   return { types, departments, rules: rules.map(({ leaveTypeId, departmentId, days, allowed, prorated }) => ({ leaveTypeId, departmentId, days, allowed, prorated })) };
 }));
 leaves.put('/rules/:id', can('leaves.allocate'), route(async (req) => {
@@ -90,14 +107,9 @@ leaves.put('/rules/:id', can('leaves.allocate'), route(async (req) => {
     for (const r of rules) {
       const type = await tx.leaveType.findUnique({ where: { id: r.leaveTypeId } }); if (!type) throw notFound('Leave type');
       const before = await ruleFor(tx, type, departmentId), after = r.days ?? type.defaultDays, key = { leaveTypeId: type.id, departmentId }, set = { days: r.days, allowed: r.allowed, prorated: r.prorated };
-      if (r.days === null && r.allowed && !r.prorated) await tx.leaveRule.deleteMany({ where: key }); else await tx.leaveRule.upsert({ where: { leaveTypeId_departmentId: key }, create: { ...key, ...set }, update: set });
+      if (r.days === null && r.allowed && r.prorated === type.prorated) await tx.leaveRule.deleteMany({ where: key }); else await tx.leaveRule.upsert({ where: { leaveTypeId_departmentId: key }, create: { ...key, ...set }, update: set });
       // This year's allocations follow, except those set by hand for one person and those where more is already used.
-      if (before.days === after && before.prorated === r.prorated) continue;
-      for (const x of await tx.leaveBalance.findMany({ where: { leaveTypeId: type.id, year, employee: { departmentId } }, include: { employee: { select: { joiningDate: true } } } })) {
-        const was = dueDays(before.days, before.prorated, x.employee.joiningDate, year), due = dueDays(after, r.prorated, x.employee.joiningDate, year);
-        if (x.allocated !== was || was === due) continue;
-        if (x.used > due) kept++; else await tx.leaveBalance.update({ where: { id: x.id }, data: { allocated: due } });
-      }
+      kept += await follow(tx, type.id, year, { departmentId }, before, { days: after, prorated: r.prorated });
     }
     await audit(req, { action: 'LEAVE_RULES_CHANGED', entity: 'Department', entityId: departmentId, detail: { department: dep.name, rules } }, tx);
   });
@@ -167,7 +179,7 @@ async function everyone(where: Prisma.EmployeeWhereInput, year: number) {
       onLeave: off ? { type: off.leaveType.name, until: fromDbDate(off.endDate) } : null,
       leave: Object.fromEntries(types.map((t) => {
         const b = rows.find((r) => r.employeeId === e.id && r.leaveTypeId === t.id), rule = rules.find((r) => r.departmentId === e.departmentId && r.leaveTypeId === t.id), sum = (status: string) => requests.find((r) => r.employeeId === e.id && r.leaveTypeId === t.id && r.status === status)?._sum.days ?? 0;
-        const has = t.active && (rule?.allowed ?? true), used = t.tracksBalance ? b?.used ?? 0 : sum('APPROVED'), allocated = t.tracksBalance ? b?.allocated ?? (has ? dueDays(rule?.days ?? t.defaultDays, rule?.prorated ?? false, e.joiningDate, year) : 0) : null;
+        const has = t.active && (rule?.allowed ?? true), used = t.tracksBalance ? b?.used ?? 0 : sum('APPROVED'), allocated = t.tracksBalance ? b?.allocated ?? (has ? dueDays(rule?.days ?? t.defaultDays, rule?.prorated ?? t.prorated, e.joiningDate, year) : 0) : null;
         return [t.id, { has, allocated, used, pending: sum('PENDING'), remaining: allocated === null ? null : allocated - used }];
       })) };
   });

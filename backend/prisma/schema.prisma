@@ -594,6 +594,8 @@ model LeaveType {
   name          String         @unique
   tracksBalance Boolean        @default(true)
   defaultDays   Int            @default(0)
+  /// In proportion to the months of the year since joining.
+  prorated      Boolean        @default(false)
   active        Boolean        @default(true)
   createdAt     DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
