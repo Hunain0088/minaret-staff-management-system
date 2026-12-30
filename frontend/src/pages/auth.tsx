@@ -89,12 +89,13 @@ function Login({ onProblem, onForgot }: { onProblem: (p: ApiError) => void; onFo
       <Text label="Name or Employee ID" name="employeeId" value={employeeId} onChange={setId} placeholder="Your full name or MES-0001" autoComplete="username" autoCapitalize="words" spellCheck={false} autoFocus /><Password name="password" value={password} onChange={setP} placeholder="Enter your password" autoComplete="current-password" /></Form>
     <p className="mt-4 flex justify-between gap-4 text-[13px]"><button onClick={onForgot} className="font-[650] text-brand-ink hover:underline">Forgot password?</button><Link to="/policies/privacy" className="font-[650] text-brand-ink hover:underline">Privacy policy</Link></p></>;
 }
+/** Who can look up staff passwords is said in the Account Security Policy, so the link to it stays wherever a password is chosen. */
+const PasswordHint = () => <p className="text-[13px] text-muted">Do not use your email or bank password. <Link to="/policies/account-security" className="font-[650] text-brand-ink hover:underline">Account Security Policy</Link></p>;
 export function NewPassword({ min, onDone, seen }: { min: number; onDone: () => Promise<unknown>; seen?: boolean }) {
-  const { config } = useSession();
   const [cur, setCur] = useState(''), [a, setA] = useState(''), [b, setB] = useState('');
   return <Form submit="Change password" onSubmit={async () => { if (a !== b) throw new Error('The two new passwords are not the same.'); await api.post('/auth/change-password', { currentPassword: cur, newPassword: a }); setCur(''); setA(''); setB(''); await onDone(); }}>
     <Password label="Old password" value={cur} onChange={setCur} autoComplete="current-password" /><Password label="New password" value={a} onChange={setA} autoComplete="new-password" hint={`At least ${min} characters. Three or four unrelated words work well.`} /><Password label="Repeat new password" value={b} onChange={setB} autoComplete="new-password" />
-    {seen && config?.passwordsSeen && <Note>School administration (Super Administrators) can see this password. Do not use one that you also use for email, a bank or anything else.</Note>}</Form>;
+    {seen && <PasswordHint />}</Form>;
 }
 /** Only the system name, for example "Android / Chrome". Nothing that could identify the person's phone uniquely. */
 function platform() {
@@ -154,7 +155,7 @@ function Forgot({ onDone }: { onDone: (e?: ApiError) => void }) {
   return <>{back}<Head title="Forgot password">{lost ? 'Choose a new password. It starts to work after a Super Administrator approves it.' : 'Enter your old password and choose a new one. It works at once.'}</Head><Form key={String(lost)} submit={lost ? 'Send request' : 'Change password'} wide onSubmit={async () => { if (a !== b) throw new Error('The two new passwords are not the same.'); await (lost ? ask() : change()); }}>
     <Text label="Name or Employee ID" name="employeeId" value={who} onChange={setWho} placeholder="Your full name or MES-0001" autoComplete="username" spellCheck={false} autoFocus />{!lost && <Password label="Old password" name="oldPassword" value={old} onChange={setOld} autoComplete="current-password" />}<Password label="New password" name="newPassword" value={a} onChange={setA} autoComplete="new-password" hint={`At least ${min} characters. You may use your name with something added, not your name alone.`} /><Password label="Repeat new password" value={b} onChange={setB} autoComplete="new-password" /></Form>
     <p className="mt-4 text-[13px]"><button onClick={() => { setLost(!lost); setOld(''); }} className="font-[650] text-brand-ink hover:underline">{lost ? 'I know my old password' : 'I do not remember my old password'}</button></p>
-    <p className="mt-5 text-[13px] text-muted">{config?.cloud ? `${config.passwordsSeen ? 'Super Administrators can see staff passwords, so do' : 'Do'} not use a password from your email or bank. A Super Administrator who forgot the own password asks the person who manages the hosting account.` : 'Super Administrators can see staff passwords, so do not use one from your email or bank. A Super Administrator who forgot the own password uses ADMIN-TOOLS on the server computer.'}</p></>;
+    <div className="mt-5"><PasswordHint /></div><p className="mt-2 text-[13px] text-muted">{config?.cloud ? 'A Super Administrator who forgot the own password asks the person who manages the hosting account.' : 'A Super Administrator who forgot the own password uses ADMIN-TOOLS on the server computer.'}</p></>;
 }
 function Mfa({ setup }: { setup?: boolean }) {
   const { refresh } = useSession(), [code, setCode] = useState(''), [s, setS] = useState<{ qr: string; secret: string } | null>(null);
