@@ -518,6 +518,8 @@ model AttendanceRecord {
   workedMinutes    Int               @default(0)
   lateMinutes      Int               @default(0)
   earlyMinutes     Int               @default(0)
+  /// After the end of the shift. None on a half day or an absent day.
+  overtimeMinutes  Int               @default(0)
   status           AttendanceStatus
   note             String?
   finalized        Boolean           @default(false)

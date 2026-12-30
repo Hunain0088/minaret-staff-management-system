@@ -1,3 +1,4 @@
+import { featuresOf } from '../lib/features.js';
 import { sendTable } from '../lib/export.js';
 import { checkAddress } from '../lib/mac.js';
 import { Router, type Request, type RequestHandler } from 'express';
@@ -24,15 +25,15 @@ const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'HALF_DAY', 'EARLY_DEPARTURE', 'O
 export const zStatus = z.enum(STATUSES);
 
 export const recordView = (r: any) => ({
-  id: r.id, date: fromDbDate(r.date), checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, status: r.status, workedMinutes: r.workedMinutes, lateMinutes: r.lateMinutes,
+  id: r.id, date: fromDbDate(r.date), checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, status: r.status, workedMinutes: r.workedMinutes, overtimeMinutes: r.overtimeMinutes, lateMinutes: r.lateMinutes,
   earlyMinutes: r.earlyMinutes, note: r.note, corrected: r.corrected, finalized: r.finalized,
   shift: r.shiftSnapshot ? { name: r.shiftSnapshot.shiftName, startTime: r.shiftSnapshot.startTime, endTime: r.shiftSnapshot.endTime, graceMinutes: r.shiftSnapshot.graceMinutes } : null,
 });
-export function summarize(rows: { status: AttendanceStatus; workedMinutes: number; lateMinutes: number }[]) {
+export function summarize(rows: { status: AttendanceStatus; workedMinutes: number; lateMinutes: number; overtimeMinutes: number }[]) {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<AttendanceStatus, number>;
-  let workedMinutes = 0, lateDays = 0;
-  for (const r of rows) { counts[r.status]++; workedMinutes += r.workedMinutes; if (r.lateMinutes) lateDays++; }
-  return { counts, workedMinutes, lateDays };
+  let workedMinutes = 0, overtimeMinutes = 0, lateDays = 0;
+  for (const r of rows) { counts[r.status]++; workedMinutes += r.workedMinutes; overtimeMinutes += r.overtimeMinutes; if (r.lateMinutes) lateDays++; }
+  return { counts, workedMinutes, overtimeMinutes, lateDays };
 }
 
 /** In the cloud the portal opens anywhere, but attendance counts only from the school's own internet connection. Not configured means closed. */
@@ -93,7 +94,7 @@ attendance.get('/mine/export', route(async (req, res) => {
   filesOnlyForAdmins(req);
   const { from, to } = query(req, zRange), e = req.auth!.employee;
   const rows = (await db.attendanceRecord.findMany({ where: { employeeId: e.id, date: { gte: toDbDate(from), lte: toDbDate(to) } }, orderBy: { date: 'asc' } })).map(recordView);
-  await sendTable(res, 'xlsx', { title: `Attendance ${e.employeeCode}`, subtitle: `${e.fullName}, ${formatIsoDate(from)} to ${formatIsoDate(to)}`, generatedBy: e.fullName, rows, columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'checkInAt', label: 'Check in', type: 'time' }, { key: 'checkOutAt', label: 'Check out', type: 'time' }, { key: 'workedMinutes', label: 'Worked', type: 'minutes' }, { key: 'lateMinutes', label: 'Late by', type: 'minutes' }, { key: 'earlyMinutes', label: 'Left early by', type: 'minutes' }, { key: 'status', label: 'Status', type: 'enum' }] });
+  await sendTable(res, 'xlsx', { title: `Attendance ${e.employeeCode}`, subtitle: `${e.fullName}, ${formatIsoDate(from)} to ${formatIsoDate(to)}`, generatedBy: e.fullName, rows, columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'checkInAt', label: 'Check in', type: 'time' }, { key: 'checkOutAt', label: 'Check out', type: 'time' }, { key: 'workedMinutes', label: 'Worked', type: 'minutes' }, ...((await featuresOf(req.auth!)).includes('overtime') ? [{ key: 'overtimeMinutes', label: 'Overtime', type: 'minutes' as const }] : []), { key: 'lateMinutes', label: 'Late by', type: 'minutes' }, { key: 'earlyMinutes', label: 'Left early by', type: 'minutes' }, { key: 'status', label: 'Status', type: 'enum' }] });
 }));
 
 attendance.get('/live', can('attendance.view'), route(async (req) => {
@@ -196,9 +197,9 @@ async function applyCorrection(tx: Tx, employee: Employee, c: { date: string; ch
   if (c.status && ['ABSENT', 'HOLIDAY', 'WEEKLY_OFF'].includes(c.status)) { checkInAt = null; checkOutAt = null; }
   if (checkOutAt && (!checkInAt || checkOutAt < checkInAt)) throw bad('The check-out time must be after the check-in time.');
   const closed = !shift || now() > shiftWindow(c.date, shift).closes;
-  const calc = checkInAt ? compute(c.date, shift, checkInAt, checkOutAt, { offDay: plan.kind === 'HOLIDAY' || plan.kind === 'WEEKLY_OFF', closed }) : { status: 'ABSENT' as const, workedMinutes: 0, lateMinutes: 0, earlyMinutes: 0 };
+  const calc = checkInAt ? compute(c.date, shift, checkInAt, checkOutAt, { offDay: plan.kind === 'HOLIDAY' || plan.kind === 'WEEKLY_OFF', closed }) : { status: 'ABSENT' as const, workedMinutes: 0, lateMinutes: 0, earlyMinutes: 0, overtimeMinutes: 0 };
   const data = {
-    checkInAt, checkOutAt, ...calc, ...(c.status ? { status: c.status } : {}), corrected: true, finalized: closed || !!checkOutAt || !checkInAt, note: 'Corrected',
+    checkInAt, checkOutAt, ...calc, ...(c.status ? { status: c.status, ...(['PRESENT', 'LATE', 'EARLY_DEPARTURE'].includes(c.status) ? {} : { overtimeMinutes: 0 }) } : {}), corrected: true, finalized: closed || !!checkOutAt || !checkInAt, note: 'Corrected',
     ...(cur?.shiftSnapshot || !shift ? {} : { shiftId: shift.shiftId, shiftSnapshot: redact(shift) }),
   };
   const updated = cur ? await tx.attendanceRecord.update({ where: { id: cur.id }, data }) : await tx.attendanceRecord.create({ data: { ...key, createdAt: now(), ...data } });

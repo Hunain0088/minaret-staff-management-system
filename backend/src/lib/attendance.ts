@@ -6,13 +6,19 @@ import { notify, notifyAdmins, redact } from './audit.js';
 import { getSettings, getState, setState } from './settings.js';
 import { absentFrom, halfDayFrom, loadSchedule, shiftWindow, type DayPlan, type SchedulableEmployee, type ShiftSnapshot } from './schedule.js';
 
-export interface Computed { status: AttendanceStatus; workedMinutes: number; lateMinutes: number; earlyMinutes: number }
+export interface Computed { status: AttendanceStatus; workedMinutes: number; lateMinutes: number; earlyMinutes: number; overtimeMinutes: number }
 
 /**
  * Works out the status of a day from its times and the shift rules that applied.
  * ABSENT (checked in after the last time of the department) > HALF_DAY > EARLY_DEPARTURE > LATE > PRESENT. Late and early minutes are always kept, whatever the headline status is.
  */
 export function compute(date: string, shift: ShiftSnapshot | null, checkIn: Date, checkOut: Date | null, o: { offDay?: boolean; closed?: boolean } = {}): Computed {
+  const r = judge(date, shift, checkIn, checkOut, o);
+  // Overtime starts when the shift is complete, so a day that is only half or not counted has none.
+  const full = shift && checkOut && !o.offDay && !['HALF_DAY', 'ABSENT'].includes(r.status);
+  return { ...r, overtimeMinutes: full ? Math.max(0, minutesBetween(shiftWindow(date, shift).end, checkOut)) : 0 };
+}
+function judge(date: string, shift: ShiftSnapshot | null, checkIn: Date, checkOut: Date | null, o: { offDay?: boolean; closed?: boolean } = {}): Omit<Computed, 'overtimeMinutes'> {
   const workedMinutes = checkOut ? Math.max(0, minutesBetween(checkIn, checkOut)) : 0;
   let lateMinutes = 0, earlyMinutes = 0, half = false, gone = false;
   if (shift && !o.offDay) {
@@ -245,7 +251,7 @@ export async function dayBoard(date: string, where: Prisma.EmployeeWhereInput) {
     return {
       employeeId: e.id, employeeCode: e.employeeCode, fullName: e.fullName, department: e.department?.name ?? null, departmentId: e.departmentId, designation: e.designation?.name ?? null,
       shift: s ? { name: s.shiftName, startTime: s.startTime, endTime: s.endTime, graceMinutes: s.graceMinutes } : null, status, final: !!r?.finalized, note: r?.note ?? p.label,
-      checkInAt: r?.checkInAt ?? null, checkOutAt: r?.checkOutAt ?? null, workedMinutes: r?.workedMinutes ?? 0, lateMinutes: r?.lateMinutes ?? 0, earlyMinutes: r?.earlyMinutes ?? 0,
+      checkInAt: r?.checkInAt ?? null, checkOutAt: r?.checkOutAt ?? null, workedMinutes: r?.workedMinutes ?? 0, lateMinutes: r?.lateMinutes ?? 0, earlyMinutes: r?.earlyMinutes ?? 0, overtimeMinutes: r?.overtimeMinutes ?? 0,
       stillIn: !!r?.checkInAt && !r.checkOutAt && !r.finalized,
     };
   });
