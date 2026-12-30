@@ -13,7 +13,8 @@ const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Annual Leave', 'Emergency Le
 const inCloud = <T extends { body: string }>(p: T): T => ({ ...p, body: p.body
   .replace('and that the device is connected to the school network.', 'and, for attendance, that the device is connected to the school internet.')
   .replace(', and the hardware (MAC) address of the device on the school Wi-Fi.', '.').replace('the network (IP) address used.', 'and the internet (IP) address used.')
-  .replace('Super Administrators can see the password of a staff account; each look is recorded.', 'Nobody can see it, not even administration; they can only set a new one.') });
+  .replace('Super Administrators can see the password of a staff account; each look is recorded.', 'When the school has switched this on, Super Administrators can see the password of a staff account; each look is recorded.')
+  .replace('leave requests and correction requests.', 'leave requests and correction requests. When the school has switched this on, also an encrypted copy of your password that Super Administrators can look up.') });
 /** Creates reference data. Never creates accounts, passwords or sample staff. Safe to run on every start. */
 export async function bootstrap() {
   for (const r of ROLES) await db.role.upsert({ where: { key: r.key }, create: r, update: { name: r.name, description: r.description } });

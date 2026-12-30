@@ -12,6 +12,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.util.Base64;
@@ -43,7 +45,11 @@ public class MainActivity extends Activity {
   private View cover, progress, offline;
   private Uri home;
   private String bridge;
-  private boolean failed;
+  private boolean failed, shown;
+  /** Without a connection the app tries again by itself, so nobody has to press the button. */
+  private static final int AGAIN_MS = 10_000;
+  private final Handler clock = new Handler(Looper.getMainLooper());
+  private final Runnable again = new Runnable() { @Override public void run() { if (failed && shown) load(); } };
   private ValueCallback<Uri[]> picking;
   private static WeakReference<MainActivity> open = new WeakReference<>(null);
 
@@ -69,7 +75,7 @@ public class MainActivity extends Activity {
     s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(true); s.setGeolocationEnabled(false);
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.3");
+    s.setUserAgentString(s.getUserAgentString() + " MinaretStaffApp/1.4");
     CookieManager.getInstance().setAcceptCookie(true);
     CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
     web.addJavascriptInterface(new Bridge(), "MinaretApp");
@@ -79,11 +85,14 @@ public class MainActivity extends Activity {
   }
 
   private void open() {
-    failed = false; offline.setVisibility(View.GONE); progress.setVisibility(View.VISIBLE); cover.setVisibility(View.VISIBLE);
+    offline.setVisibility(View.GONE); progress.setVisibility(View.VISIBLE); cover.setVisibility(View.VISIBLE); load();
+  }
+  private void load() {
+    failed = false; clock.removeCallbacks(again);
     String now = web.getUrl();
     web.loadUrl(now != null && ours(Uri.parse(now)) ? now : home.toString());
   }
-  private void fail() { failed = true; progress.setVisibility(View.GONE); offline.setVisibility(View.VISIBLE); cover.setVisibility(View.VISIBLE); }
+  private void fail() { failed = true; progress.setVisibility(View.GONE); offline.setVisibility(View.VISIBLE); cover.setVisibility(View.VISIBLE); clock.removeCallbacks(again); if (shown) clock.postDelayed(again, AGAIN_MS); }
   private boolean ours(Uri u) { return "https".equals(u.getScheme()) && home.getHost().equalsIgnoreCase(u.getHost()) && u.getPort() == -1; }
 
   private class Pages extends WebViewClient {
@@ -175,7 +184,7 @@ public class MainActivity extends Activity {
 
   @Override public void onBackPressed() { if (cover.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
   @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
-  @Override protected void onPause() { super.onPause(); web.onPause(); CookieManager.getInstance().flush(); }
-  @Override protected void onResume() { super.onResume(); web.onResume(); }
-  @Override protected void onDestroy() { ((FrameLayout) web.getParent()).removeView(web); web.destroy(); super.onDestroy(); }
+  @Override protected void onPause() { super.onPause(); shown = false; clock.removeCallbacks(again); web.onPause(); CookieManager.getInstance().flush(); }
+  @Override protected void onResume() { super.onResume(); shown = true; web.onResume(); if (failed) load(); }
+  @Override protected void onDestroy() { clock.removeCallbacks(again); ((FrameLayout) web.getParent()).removeView(web); web.destroy(); super.onDestroy(); }
 }
