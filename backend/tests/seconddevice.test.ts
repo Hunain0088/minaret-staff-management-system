@@ -47,3 +47,43 @@ describe('everybody else', () => {
     await reauth(main); expect((await main.phone.post(`/employees/${s.id}/super-admin`, { grant: false, reason: 'Left the office' })).status).toBe(200); expect(await live(s.userId)).toBe(1);
   });
 });
+describe('phone of a Super Administrator with the password only', () => {
+  const set = async (p: Person, on: boolean) => { const { settings } = (await p.phone.get('/settings')).body.data; return p.phone.put('/settings', { ...settings, security: { ...settings.security, superPhoneByPassword: on } }); };
+  it('is off at first, and only a Super Administrator can switch it on, with the password', async () => {
+    expect((await main.phone.get('/settings')).body.data.settings.security.superPhoneByPassword).toBe(false);
+    const x = await ask(main, 'My phone', 'Android 10 / Chrome', 71); expect((await x.session()).body.data.stage).toBe('DEVICE_PENDING');
+    await forget(main.userId); expect(err(await set(main, true))).toBe('REAUTH_REQUIRED');
+    const a = await enroll(await makeEmployee('MES-0310', { role: 'ADMIN' }), approve); await db.userPermission.create({ data: { userId: a.userId, permissionKey: 'settings.manage', grantedById: main.userId } }); await reauth(a);
+    const { settings } = (await main.phone.get('/settings')).body.data; expect((await a.phone.put('/settings', { ...settings, security: { ...settings.security, superPhoneByPassword: true } })).status).toBe(403);
+    await reauth(main); expect((await set(main, true)).status).toBe(200);
+  });
+  it('opens at once on any network, without approval and code, and leaves the computer signed in', async () => {
+    const x = await ask(main, 'My phone', 'Android 10 / Chrome', 72); expect(await finish(main, x)).toBe('FULL'); await x.session(); expect((await x.get('/employees')).status).toBe(200); expect((await main.phone.get('/employees')).status).toBe(200); expect(await live(main.userId)).toBe(2);
+    expect(await db.securityEvent.count({ where: { type: 'DEVICE_APPROVED', severity: 'CRITICAL', userId: main.userId } })).toBe(1);
+    // Signing in again asks for the password only.
+    expect((await x.signIn(main)).body.data.stage).toBe('FULL');
+    // Another phone takes the place of the phone, never of the computer.
+    const y = await ask(main, 'New phone', 'iPhone / Safari', 73); expect(await finish(main, y)).toBe('FULL'); expect(await live(main.userId)).toBe(2); expect((await x.get('/employees')).status).toBe(401); expect((await main.phone.get('/employees')).status).toBe(200);
+  });
+  it('still needs the right password, and computers and all other staff still need an approval', async () => {
+    expect((await new Phone().login(main.code, 'Wrong-Password-1')).status).toBe(401);
+    const c = await ask(main, 'Another computer', 'Windows / Chrome', 74); expect((await c.session()).body.data.stage).toBe('DEVICE_PENDING');
+    const e = await enroll(await makeEmployee('MES-0311'), approve), z = await ask(e, 'Phone', 'Android 10 / Chrome', 75); expect((await z.session()).body.data.stage).toBe('DEVICE_PENDING');
+  });
+  it('stops when it is switched off again', async () => { await main.phone.signIn(main); await reauth(main); expect((await set(main, false)).status).toBe(200); const x = await ask(main, 'My phone', 'Android 10 / Chrome', 76); expect((await x.session()).body.data.stage).toBe('DEVICE_PENDING'); });
+});
+describe('new password with the old one on the sign-in page', () => {
+  const NEW = 'Lemon-Cloud-31-Boat', change = (x: Phone, p: Person, more = {}) => x.post('/auth/forgot/change', { employeeId: p.code, oldPassword: p.password, newPassword: NEW, ...more });
+  it('works at once on the registered device and ends the open session', async () => {
+    const e = await enroll(await makeEmployee('MES-0320'), approve);
+    expect((await change(e.phone, e, { oldPassword: 'Not-The-Old-1' })).status).toBe(401); expect((await change(e.phone, e, { newPassword: 'short' })).status).toBe(400); expect((await change(e.phone, e, { newPassword: e.password })).status).toBe(400);
+    expect((await change(e.phone, e)).body.data).toEqual({ changed: true }); expect((await e.phone.get('/employees/me')).status).toBe(401);
+    expect((await e.phone.login(e.code, e.password)).status).toBe(401); e.password = NEW; expect((await e.phone.signIn(e)).body.data.stage).toBe('FULL');
+  });
+  it('changes nothing on another device: that needs an approval', async () => {
+    const e = await enroll(await makeEmployee('MES-0321'), approve), before = (await db.user.findUniqueOrThrow({ where: { id: e.userId } })).passwordHash;
+    expect((await change(new Phone(), e)).body.data).toEqual({ changed: false }); expect((await db.user.findUniqueOrThrow({ where: { id: e.userId } })).passwordHash).toBe(before); expect((await e.phone.get('/employees/me')).status).toBe(200);
+    expect(err(await change(new Phone(), main))).toBe('NOT_REGISTERED'); expect(err(await change(new Phone(), { ...e, code: 'MES-9999' }))).toBe('INVALID_CREDENTIALS');
+  });
+  it('counts wrong old passwords towards the lock', async () => { const e = await enroll(await makeEmployee('MES-0322'), approve); let r: any; for (let i = 0; i < 5; i++) r = await change(new Phone(), e, { oldPassword: 'Not-The-Old-1' }); expect(err(r)).toBe('ACCOUNT_LOCKED'); expect(err(await change(new Phone(), e))).toBe('ACCOUNT_LOCKED'); });
+});

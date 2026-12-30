@@ -27,6 +27,10 @@ Earlier versions asked for a fingerprint, face or PIN (WebAuthn) when a device w
 
 Clearing the browser data deletes the key, and so may an iPhone when the portal was not opened for some weeks. The person then asks for approval again. Devices registered with a fingerprint move to the new key at their next use, provided the browser still has its own secret and the MAC address matches.
 
+## Super Administrator phone with the password only
+
+An optional setting, off by default. It removes the approval and the authenticator code for phones of Super Administrators; the password is then the only protection of the whole system against somebody on the internet. The kind of device is what the browser says about itself, so it does not stop an attacker who pretends to use a phone.
+
 ## Forgotten password
 
 The person chooses the new password on the sign-in page and gets a code. Nothing changes until a Super Administrator compares the code and approves. Only a hash and the encrypted copy are stored while it waits, at most 24 hours, and both are deleted by the decision. Someone else can also send such a request, so the code must be asked from the person directly. The approval does not approve a new device.

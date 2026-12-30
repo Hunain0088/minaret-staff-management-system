@@ -29,6 +29,7 @@ Requests other than GET need the header `X-CSRF-Token` from `GET /auth/session`.
 | `POST /auth/device/request` | `label, platform` |
 | `POST /auth/device/enroll/options`, `/enroll/verify` | stores the browser's public key (ECDSA P-256) after approval |
 | `POST /auth/device/verify/options`, `/auth/device/verify` | one-time challenge, signed by that key |
+| `POST /auth/forgot/change` | new password with the old one; at once on the registered device, otherwise `changed: false` and a request is needed |
 | `POST /auth/forgot`, `/auth/forgot/status` | request a new password; the answer never tells whether the account exists |
 | `POST /auth/mfa/setup`, `/auth/mfa/verify` | `code` |
 | `POST /employees/:id/super-admin` (`grant`, `reason`) | main Super Administrator, password confirmed |

@@ -20,6 +20,8 @@ Nobody can approve their own leave or correction. The other administrator must d
 
 **New login detected.** When someone signs in on a new phone or computer, a notice appears on every page of a Super Administrator. Ask the person for the code, then **Approve** or **Reject**. The old device keeps working until you approve; then it is signed out at once and the new one is signed in by itself.
 
+**Old password known.** Under **Forgot password?** a person enters the old password and a new one twice. On the registered device it works at once; elsewhere it becomes a request as below.
+
 **Forgot password.** The person chooses a new password on the sign-in page and tells you the code. The same kind of notice appears: compare the code, then Approve. You can also set a password yourself on the Accounts page. A Super Administrator who forgot the own password uses ADMIN-TOOLS, option 3 (`recover-account`).
 
 **Grace time.** Shift Management > **Grace time** sets the minutes after the start that still count as on time, for every shift at once or each one apart, from tomorrow or from today. Whoever has already checked in keeps the result of that moment. The part **Each person** sets the minutes for one person alone; the same field is on **Add employee** and under **Edit** on the profile. Empty means as the shift. A person with an own grace time keeps it when the shift changes.
@@ -54,6 +56,8 @@ Nobody can approve their own leave or correction. The other administrator must d
 **Authenticator code.** A Super Administrator enters it once when setting up a device. Afterwards the name or ID and the password are enough on that device, also for confirming sensitive actions. So choose a strong password and never share it.
 
 **Leave and corrections.** Approve or reject under Leave and Corrections. Rejecting needs a reason. The original attendance record is always kept; open any record to see its history.
+
+**Super Admin phone with the password only.** Settings > Security. Off at first. When it is on, a new phone of a Super Administrator needs no approval and no code. It takes the place of the earlier phone, never of a computer. Every such sign-in is in the security log. Whoever learns the password can then open everything, so use a long one.
 
 **Forgotten password.** Open the profile > Reset password. Nobody can see an existing password.
 

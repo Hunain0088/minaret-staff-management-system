@@ -110,7 +110,8 @@ async function setStage(s: { id: string }, stage: SessionStage, deviceId?: strin
 async function afterDevice(req: Request, res: Response, deviceId: string) {
   const { user, session } = req.auth!;
   const device = await db.device.findUniqueOrThrow({ where: { id: deviceId } });
-  if (user.roleKey !== SUPER || (user.mfaEnabledAt && device.mfaVerifiedAt)) { await elevate(req, res, deviceId); return { stage: 'FULL' }; }
+  const byPassword = PHONE.test(device.platform) && !!device.mfaVerifiedAt && (await getSettings()).security.superPhoneByPassword;
+  if (user.roleKey !== SUPER || byPassword || (user.mfaEnabledAt && device.mfaVerifiedAt)) { await elevate(req, res, deviceId); return { stage: 'FULL' }; }
   const stage: SessionStage = user.mfaEnabledAt ? 'MFA_VERIFY' : 'MFA_SETUP';
   await setStage(session, stage, deviceId);
   return { stage };
@@ -196,8 +197,8 @@ async function findAccount(entered: string) {
 
 export const auth = Router();
 
-auth.post('/login', loginLimiter, route(async (req, res) => {
-  const { employeeId, password } = body(req, z.object({ employeeId: z.string().trim().min(1, 'Enter your name or Employee ID').max(100), password: z.string().min(1, 'Enter your password').max(200) }));
+/** Name or ID with its password. Wrong passwords count towards the lock, wherever they are entered. */
+async function checkCredentials(req: Request, employeeId: string, password: string) {
   const code = employeeId.toUpperCase().slice(0, 60);
   const invalid = new AppError(401, 'INVALID_CREDENTIALS', 'The name, Employee ID or password is incorrect. If someone else has the same name, use your Employee ID.');
   const emp = await findAccount(employeeId);
@@ -222,6 +223,11 @@ auth.post('/login', loginLimiter, route(async (req, res) => {
     await security(req, 'LOGIN_FAILED', { result: 'BLOCKED', severity: 'WARNING', userId: user.id, identifier: code, detail: { cause: `Account ${user.status.toLowerCase()}` } });
     throw new AppError(403, 'ACCOUNT_INACTIVE', 'This account is not active. Contact administration.');
   }
+  return emp;
+}
+auth.post('/login', loginLimiter, route(async (req, res) => {
+  const { employeeId, password } = body(req, z.object({ employeeId: z.string().trim().min(1, 'Enter your name or Employee ID').max(100), password: z.string().min(1, 'Enter your password').max(200) }));
+  const emp = await checkCredentials(req, employeeId, password), { user } = emp;
   let { stage, device } = await nextStage(req, user);
   if (stage !== 'DEVICE_VERIFY') await refuseTaken(req, emp);
   if (stage === 'DEVICE_VERIFY') {
@@ -290,6 +296,31 @@ auth.post('/forgot', forgotLimiter, route(async (req) => {
     await notifyAdmins(null, { type: 'PASSWORD_REQUEST', title: 'Forgot password', body: `${emp.fullName} (${emp.employeeCode}) asks for a new password, address ${req.clientIp}. Compare the code before you approve.`, link: '/admin/accounts' }, null, undefined, tx);
   });
   return { token, code };
+}));
+/**
+ * The person still knows the old password. On the registered device the new one works at once. Anywhere else the old password alone is
+ * not enough to change it, because somebody who learned it could lock the owner out: there the answer says that an approval is needed.
+ */
+auth.post('/forgot/change', loginLimiter, route(async (req) => {
+  const b = body(req, z.object({ employeeId: z.string().trim().min(1, 'Enter your name or Employee ID').max(100), oldPassword: z.string().min(1, 'Enter your old password').max(200), newPassword: z.string().max(200) }));
+  const emp = await checkCredentials(req, b.employeeId, b.oldPassword), { user } = emp;
+  await checkNewPassword(b.newPassword, user, emp.employeeCode, emp.fullName, user.roleKey);
+  if (!(await db.device.count({ where: { userId: user.id, status: 'ACTIVE', tokenHash: { in: deviceTokens(req).map(sha256) } } }))) {
+    if (user.roleKey === SUPER) throw forbidden('A Super Administrator changes the password on a registered device.', 'NOT_REGISTERED');
+    return { changed: false };
+  }
+  const stored = await storedPassword(b.newPassword, user.roleKey);
+  await db.$transaction(async (tx) => {
+    await lock(tx, `user:${user.id}`);
+    // Only while the old password is still the one that was checked.
+    const { count } = await tx.user.updateMany({ where: { id: user.id, passwordHash: user.passwordHash }, data: { ...stored, mustChangePassword: false, tempPasswordExpiresAt: null, passwordChangedAt: now(), failedLoginCount: 0 } });
+    if (!count) throw conflict('The password was changed a moment ago. Sign in with the new one.');
+    await tx.passwordRequest.updateMany({ where: { userId: user.id, status: 'PENDING' }, data: { status: 'CANCELLED', passwordHash: null, passwordEnc: null } });
+    await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: now(), revokedReason: 'Your password was changed. Sign in with the new one.' } });
+    await security(req, 'PASSWORD_CHANGED', { userId: user.id, identifier: emp.employeeCode, detail: { cause: 'With the old password, on the sign-in page' } }, tx);
+    await notify(user.id, { type: 'PASSWORD_CHANGED', title: 'Password changed', body: 'Your password was changed. Tell administration immediately if this was not you.' }, tx);
+  });
+  return { changed: true };
 }));
 auth.post('/forgot/status', route(async (req) => {
   const { token } = body(req, z.object({ token: z.string().max(200) })), r = await db.passwordRequest.findUnique({ where: { tokenHash: sha256(token) } });
@@ -377,6 +408,16 @@ auth.post('/device/request', requireStage('DEVICE_REQUEST'), route(async (req, r
       await approveDevice(tx, req, d);
       await tx.deviceRegistrationRequest.updateMany({ where: { deviceId: d.id }, data: { status: 'APPROVED', decidedAt: now() } });
       await security(req, 'DEVICE_APPROVED', { severity: 'WARNING', detail: { deviceId: d.id, cause: 'First device after setup or recovery by the owner of the server' } }, tx);
+    }
+    // Switched on by a Super Administrator in the settings. The computer is never the one that ends: with no room beside it, an approval is needed as usual.
+    else if (user.roleKey === SUPER && PHONE.test(b.platform) && (!ends || PHONE.test(ends.platform)) && (await getSettings()).security.superPhoneByPassword) {
+      // This session belongs to the new phone from here on, so that ending the earlier phone does not end it too.
+      await tx.session.update({ where: { id: session.id }, data: { deviceId: d.id } });
+      await approveDevice(tx, req, d);
+      await tx.device.update({ where: { id: d.id }, data: { mfaVerifiedAt: now() } });
+      await tx.deviceRegistrationRequest.updateMany({ where: { deviceId: d.id }, data: { status: 'APPROVED', decidedAt: now() } });
+      await security(req, 'DEVICE_APPROVED', { severity: 'CRITICAL', detail: { deviceId: d.id, cause: 'Phone of a Super Administrator opened with the password alone, as set in the settings' } }, tx);
+      await notify(user.id, { type: 'UNAUTHORIZED_ACCESS', title: 'New phone signed in', body: `"${b.label}" opened your account with the password, address ${req.clientIp}. If this was not you, remove it under Devices and change your password.`, link: '/admin/devices' }, tx);
     }
     return d;
   });

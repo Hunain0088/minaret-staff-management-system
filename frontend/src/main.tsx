@@ -6,7 +6,7 @@ import './index.css';
 import { api, categoryName, fmtDateTime, label, useLoad, decideRequest, waitingRequests } from './lib';
 import { SessionProvider, useSession } from './session';
 import { Avatar, Button, ConfirmProvider, Dropdown, Spinner, ToastProvider, Tooltip, useToast } from './ui';
-import { AuthFlow, Brand, Policies } from './pages/auth';
+import { AuthFlow, Brand, Copyright, Policies } from './pages/auth';
 import { AccountSecurity, ApplyLeave, EmployeeHome, MyAttendance, MyCorrections, MyLeave, Profile, WorkingHours } from './pages/me';
 import { Announcements, Denied, Missing, Notifications } from './pages/shared';
 
@@ -77,7 +77,7 @@ function Shell() {
       <main id="main" className="mx-auto max-w-[1560px] px-3.5 pb-28 pt-[18px] sm:p-[21px] sm:pb-28 lg:p-7"><LoginRequests list={[...(loc.pathname === '/admin/device-requests' ? [] : waiting), ...(pws.data ?? []).map((x) => ({ ...x, key: x.id, code: x.verificationCode, at: x.requestedAt, ipAddress: x.requestIp, pw: true }))]} reload={async () => { await Promise.all([devs.reload(), pws.reload()]); }} /><Suspense fallback={<Spinner />}><div key={loc.pathname} className="enter"><Routes>
         <Route path="/" element={<Navigate to={isAdmin ? '/admin' : '/me'} replace />} />
         {all.filter((i) => i.need).map((i) => <Route key={i.to} path={i.to} element={allowed(i) ? i.el : isAdmin ? <Denied /> : <Navigate to="/me" replace />} />)}{!isAdmin && <Route path="/admin/*" element={<Navigate to="/me" replace />} />}{MINE.filter((i) => i.el).map((i) => <Route key={i.to} path={i.to} element={i.el} />)}
-        <Route path="/notifications" element={<Notifications onRead={notes.reload} />} />{import.meta.env.DEV && <Route path="/design-system" element={<DesignSystem />} />}<Route path="*" element={<Missing />} /></Routes></div></Suspense></main></div>
+        <Route path="/notifications" element={<Notifications onRead={notes.reload} />} />{import.meta.env.DEV && <Route path="/design-system" element={<DesignSystem />} />}<Route path="*" element={<Missing />} /></Routes></div></Suspense><Copyright className="mt-8 border-t pt-4" /></main></div>
     <nav aria-label="Quick links" className="no-print fixed inset-x-0 bottom-0 z-20 grid grid-flow-col auto-cols-fr border-t bg-surface pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_#10194910] lg:hidden">{quick.map(([to, text, I]) => <NavLink key={to} to={to} end className={({ isActive }) => `relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[11px] text-brand-ink ${isActive ? 'font-bold shadow-[inset_0_3px_var(--accent)]' : ''}`}><I className="size-[22px]" strokeWidth={1.7} />{text}{to === '/admin/devices' && !!waiting.length && <span className="absolute left-1/2 top-1.5 ml-1.5 min-w-[17px] rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-[17px] text-on-accent">{waiting.length}</span>}</NavLink>)}<button aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="flex min-h-[60px] flex-col items-center justify-center gap-1 text-[11px] text-brand-ink"><Menu className="size-[22px]" strokeWidth={1.7} />Menu</button></nav>
   </div>;
 }

@@ -8,6 +8,7 @@ import { env, isCloud } from '../env.js';
 import { audit, notify, security } from '../lib/audit.js';
 import { clockHealth, localInstant, addDays, now } from '../lib/clock.js';
 import { bad, conflict, forbidden, notFound } from '../lib/errors.js';
+import { SUPER } from '../lib/permissions.js';
 import { assertSensibleAllowRange, clearNetworkCache, evaluate, inCidr, parseCidr } from '../lib/net.js';
 import { clearSettingsCache, getSettings, settingsSchema } from '../lib/settings.js';
 import { body, can, id, inScope, query, requireReauth, requireUser, route, uuid, zDate } from '../middleware/http.js';
@@ -144,6 +145,7 @@ settings.use(requireUser, can('settings.manage'));
 settings.get('/', route(async () => ({ settings: await getSettings(), clock: clockHealth, timezone: 'Asia/Karachi', timeServer: env.NTP_SERVER || null })));
 settings.put('/', requireReauth, route(async (req) => {
   const old = await getSettings(), b = body(req, settingsSchema);
+  if (b.security.superPhoneByPassword !== old.security.superPhoneByPassword && req.auth!.user.roleKey !== SUPER) throw forbidden('Only a Super Administrator can change how Super Administrators sign in.');
   await db.$transaction(async (tx) => {
     for (const [key, value] of Object.entries(b)) await tx.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
     const diff = Object.entries(b).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((old as any)[k])).map(([k]) => k);

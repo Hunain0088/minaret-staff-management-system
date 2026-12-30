@@ -26,6 +26,8 @@ export const settingsSchema = z.object({
     sessionHours: z.number().int().min(1).max(24).default(12),
     /** How long an employee's registered phone opens the portal without the password. 0: the password is always needed. */
     phoneSignInDays: z.number().int().min(0).max(365).default(30),
+    /** A new phone of a Super Administrator opens with the password alone: no approval and no authenticator code. Off unless a Super Administrator switches it on. */
+    superPhoneByPassword: z.boolean().default(false),
     maxFailedLogins: z.number().int().min(3).max(20).default(5),
     lockoutMinutes: z.number().int().min(5).max(1440).default(15),
     minPasswordLength: z.number().int().min(10).max(64).default(10),
