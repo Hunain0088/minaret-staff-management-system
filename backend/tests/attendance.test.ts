@@ -67,7 +67,7 @@ describe('check-in and check-out', () => {
     await at('2026-02-03', '10:00'); expect((await t.phone.mark('CHECK_OUT')).body.data.status).toBe('HALF_DAY');
   });
   it('opens and closes check-in at the configured times', async () => {
-    await at('2026-02-04', '05:30'); expect((await t.phone.mark('CHECK_IN')).body.error.message).toBe('Check-in opens at 06:00 AM.');
+    await at('2026-02-04', '05:30'); expect((await t.phone.mark('CHECK_IN')).body.error.message).toBe('Check-in opens at 6:00 AM.');
     await at('2026-02-04', '14:30'); expect(err(await t.phone.mark('CHECK_IN'))).toBe('CHECK_IN_NOT_ALLOWED');
   });
 });
@@ -192,7 +192,7 @@ describe('reports', () => {
     expect(w).toHaveLength(1); expect(w[0]).toMatchObject({ present: 3, absent: 3, half: 1, rate: '50%', workedMinutes: 345 + 115 + 365 });
     await db.employee.update({ where: { id: t.id }, data: { fullName: '=HYPERLINK("http://x")' } });
     const csv = (await admin1.phone.get(`/reports/daily?from=2026-02-02&to=2026-02-02&format=csv`)).text;
-    expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`); expect(csv).toContain('02/02/2026'); expect(csv).toContain('07:55 AM');
+    expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`); expect(csv).toContain('02/02/2026'); expect(csv).toContain('7:55 AM');
   });
   it('fills the dashboard from the same data', async () => {
     await at('2026-04-15', '09:00');

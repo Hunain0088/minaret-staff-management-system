@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, ChevronsUpDown, FileSpreadsheet, Inbox, Info, Loader2, Search, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink } from 'react-router';
-import { api, ApiError, fmtDate, label, type Loaded } from './lib';
+import { api, ApiError, fmtClock, fmtDate, label, type Loaded } from './lib';
 import { useMayDownload } from './session';
 
 // ---- Notices ----------------------------------------------------------------
@@ -112,7 +112,7 @@ export function Field({ label: l, name, hint, children }: { label: string; name?
   return <div className="min-w-0"><label htmlFor={id} className="mb-[7px] block text-[13px] font-[650] text-ink/80">{l}</label>{children({ id, 'aria-invalid': !!err || undefined, 'aria-describedby': err || hint ? `${id}-d` : undefined })}{(err || hint) && <p id={`${id}-d`} className={`mt-1 text-sm ${err ? 'font-medium text-bad' : 'text-muted'}`}>{err ?? hint}</p>}</div>;
 }
 type Base = { label: string; name?: string; hint?: ReactNode };
-export const Text = ({ label: l, name, hint, value, onChange, ...p }: Base & Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (v: string) => void }) => <Field label={l} name={name} hint={hint ?? (p.type === 'date' && value ? fmtDate(value) : undefined)}>{(f) => <input {...f} {...p} className="input" value={value} onChange={(e) => onChange(e.target.value)} />}</Field>;
+export const Text = ({ label: l, name, hint, value, onChange, ...p }: Base & Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (v: string) => void }) => <Field label={l} name={name} hint={p.type === 'time' && /^\d\d:\d\d$/.test(value) ? <>{fmtClock(value)}{hint && <>. {hint}</>}</> : hint ?? (p.type === 'date' && value ? fmtDate(value) : undefined)}>{(f) => <input {...f} {...p} className="input" value={value} onChange={(e) => onChange(e.target.value)} />}</Field>;
 export const Num = ({ label: l, name, hint, value, onChange, ...p }: Base & Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: number; onChange: (v: number) => void }) => <Field label={l} name={name} hint={hint}>{(f) => <input {...f} {...p} type="number" className="input" value={Number.isNaN(value) ? '' : value} onChange={(e) => onChange(e.target.valueAsNumber)} />}</Field>;
 export const Area = ({ label: l, name, hint, value, onChange, rows = 3, maxLength = 1000 }: Base & { value: string; onChange: (v: string) => void; rows?: number; maxLength?: number }) => <Field label={l} name={name} hint={hint}>{(f) => <textarea {...f} rows={rows} maxLength={maxLength} className="input" value={value} onChange={(e) => onChange(e.target.value)} />}</Field>;
 export const Select = ({ label: l, name, hint, value, onChange, options, blank }: Base & { value: string; onChange: (v: string) => void; options: [string, string][]; blank?: string }) => <Field label={l} name={name} hint={hint}>{(f) => <select {...f} className="input" value={value} onChange={(e) => onChange(e.target.value)}>{blank !== undefined && <option value="">{blank}</option>}{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>}</Field>;

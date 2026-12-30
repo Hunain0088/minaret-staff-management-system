@@ -13,7 +13,7 @@ function ShiftRule({ rows }: { rows?: any[] }) {
   const n = new Map<string, [number, any]>(); for (const r of rows ?? []) if (r.shift) { const k = `${r.shift.name}|${r.shift.startTime}|${r.shift.graceMinutes ?? 0}`; n.set(k, [(n.get(k)?.[0] ?? 0) + 1, r.shift]); }
   const s = [...n.values()].sort((a, b) => b[0] - a[0])[0]?.[1]; if (!s) return null;
   const [h, m] = s.startTime.split(':').map(Number), t = h * 60 + m + (s.graceMinutes ?? 0), end = fmtClock(`${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
-  return <p className="mb-[18px] rounded-[10px] border border-[#eed8a0] bg-[#fff7e2] p-3.5 text-[13px] text-[#76530c] dark:border-[#5b4a1e] dark:bg-[#3a3116] dark:text-[#ffd98a]">{s.name} shift: reporting {fmtClock(s.startTime)} · grace ends {end} · late after {end}.</p>;
+  return <p className="mb-[18px] rounded-[10px] border border-[#eed8a0] bg-[#fff7e2] p-3.5 text-[13px] text-[#76530c] dark:border-[#5b4a1e] dark:bg-[#3a3116] dark:text-[#ffd98a]">{/^Timing \d/.test(s.name) ? `Working time ${fmtClock(s.startTime)} to ${fmtClock(s.endTime)}` : /shift$/i.test(s.name) ? s.name : `${s.name} shift`}: reporting {fmtClock(s.startTime)} · grace ends {end} · late after {end}.</p>;
 }
 /** The past year, for a list without its own date choice. */
 const lastYear = () => qs({ from: addDays(today(), -365), to: today(), format: 'xlsx' });

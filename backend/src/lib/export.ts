@@ -96,7 +96,7 @@ async function toXlsx(t: Table) {
   t.columns.forEach((c, i) => {
     const col = ws.getColumn(i + 1);
     col.width = Math.min(44, Math.max(c.label.length + 4, ...t.rows.slice(0, 500).map((r) => cell(r[c.key], c.type).length + 2)));
-    const f = ({ minutes: '[h]:mm', date: 'dd/mm/yyyy', time: 'hh:mm AM/PM', datetime: 'dd/mm/yyyy hh:mm AM/PM' } as Record<string, string>)[c.type ?? ''];
+    const f = ({ minutes: '[h]:mm', date: 'dd/mm/yyyy', time: 'h:mm AM/PM', datetime: 'dd/mm/yyyy h:mm AM/PM' } as Record<string, string>)[c.type ?? ''];
     if (f) for (let n = 5; n < 5 + t.rows.length; n++) ws.getCell(n, i + 1).numFmt = f;
   });
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: t.columns.length } };

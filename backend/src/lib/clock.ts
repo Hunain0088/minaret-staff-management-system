@@ -27,8 +27,10 @@ export const minutesBetween = (a: Date, b: Date) => Math.floor((b.getTime() - a.
 
 const fmt = (d: Date, f: string) => DateTime.fromJSDate(d, { zone: TIMEZONE }).setLocale('en-US').toFormat(f);
 export const formatDate = (d: Date) => fmt(d, 'dd/MM/yyyy');
-export const formatTime = (d: Date) => fmt(d, 'hh:mm a');
-export const formatDateTime = (d: Date) => fmt(d, 'dd/MM/yyyy hh:mm a');
+export const formatTime = (d: Date) => fmt(d, 'h:mm a');
+export const formatDateTime = (d: Date) => fmt(d, 'dd/MM/yyyy h:mm a');
+/** 07:40 as people say it: 7:40 AM. */
+export const formatClock = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 export const formatIsoDate = (iso: string) => iso.split('-').reverse().join('/');
 export const formatMinutes = (m: number) => `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 

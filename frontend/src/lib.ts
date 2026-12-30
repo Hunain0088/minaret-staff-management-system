@@ -64,12 +64,12 @@ const TZ = 'Asia/Karachi';
 const part = (d: Date, o: Intl.DateTimeFormatOptions, l = 'en-GB') => new Intl.DateTimeFormat(l, { timeZone: TZ, ...o }).format(d);
 export const isoDate = (d: Date) => part(d, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA');
 export const fmtDate = (v?: string | Date | null) => (!v ? '' : typeof v === 'string' && v.length === 10 ? v.split('-').reverse().join('/') : part(new Date(v), { day: '2-digit', month: '2-digit', year: 'numeric' }));
-export const fmtTime = (v?: string | Date | null, seconds = false) => (v ? part(new Date(v), { hour: '2-digit', minute: '2-digit', second: seconds ? '2-digit' : undefined, hour12: true }, 'en-US') : '');
+export const fmtTime = (v?: string | Date | null, seconds = false) => (v ? part(new Date(v), { hour: 'numeric', minute: '2-digit', second: seconds ? '2-digit' : undefined, hour12: true }, 'en-US') : '');
 export const fmtDateTime = (v?: string | Date | null) => (v ? `${fmtDate(new Date(v))} ${fmtTime(v)}` : '');
 export const fmtMinutes = (m?: number | null) => (m ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : '0h 00m');
 /** A short delay: minutes alone up to an hour. */
 export const fmtDelay = (m?: number | null) => (!m ? '' : m < 60 ? `${m} min` : fmtMinutes(m));
-export const fmtClock = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${String(h % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+export const fmtClock = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 export const weekday = (iso: string, w: 'long' | 'short' = 'long') => new Intl.DateTimeFormat('en-GB', { weekday: w, timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`));
 /** Saturday, 26 December 2026 */
 export const longDate = (iso: string) => { const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...o }).format(new Date(`${iso}T00:00:00Z`)); return `${f({ weekday: 'long' })}, ${f({ day: '2-digit', month: 'long', year: 'numeric' })}`; };

@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 import { z } from 'zod';
 import type { Tx } from '../db.js';
-import { addDays, fromDbDate, localDate, now, toDbDate } from './clock.js';
+import { addDays, formatClock, fromDbDate, localDate, now, toDbDate } from './clock.js';
 import { audit } from './audit.js';
 import { bad } from './errors.js';
 import { loadSchedule, type ShiftSnapshot } from './schedule.js';
@@ -34,7 +34,7 @@ export async function setTiming(tx: Tx, req: Request, target: { employee: Who & 
   if (t.startTime === t.endTime) throw bad('Check-in and check-out time cannot be the same.');
   const who: Who = 'employee' in target ? target.employee : { id: '00000000-0000-0000-0000-000000000000', departmentId: target.department.id, workingDays: [] }, old = await current(tx, who);
   const was = fridayOf(old), asked = t.friday === undefined ? was : t.friday, friday = asked && (asked.startTime !== t.startTime || asked.endTime !== t.endTime) ? asked : null;
-  const say = (x: Hours, f: Hours | null) => `${x.startTime} to ${x.endTime}${f ? `, Friday ${f.startTime} to ${f.endTime}` : ''}`, next = say(t, friday);
+  const say = (x: Hours, f: Hours | null) => `${formatClock(x.startTime)} to ${formatClock(x.endTime)}${f ? `, Friday ${formatClock(f.startTime)} to ${formatClock(f.endTime)}` : ''}`, next = say(t, friday);
   if (old && say(old, was) === next) return;
   const today = localDate(), length = (hm(t.endTime) - hm(t.startTime) + 1440) % 1440, base = old ? { ...DEFAULT, graceMinutes: old.graceMinutes, earlyLeaveMinutes: old.earlyLeaveMinutes, checkInOpensMinutes: old.checkInOpensMinutes, checkOutClosesMinutes: old.checkOutClosesMinutes, workingDays: who.workingDays.length ? DEFAULT.workingDays : old.workingDays } : DEFAULT;
   // A grace period that was already changed for a later day counts for the new times as well.

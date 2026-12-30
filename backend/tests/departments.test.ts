@@ -33,7 +33,7 @@ describe('check-in and check-out times on the form', () => {
     const r = await admin1.phone.post('/employees', person('MES-0300', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); expect(r.status).toBe(200); expect(await times(r.body.data.id)).toMatchObject({ startTime: '07:40', endTime: '13:30' }); expect(await today(t1.phone)).toMatchObject({ startTime: '08:00' });
     // The same times again: one shift for both people. The times of the department: nothing of their own.
     await admin1.phone.post('/employees', person('MES-0301', { departmentId: primary, timing: { startTime: '07:40', endTime: '13:30' } })); await admin1.phone.post('/employees', person('MES-0302', { departmentId: primary, timing: { startTime: '08:00', endTime: '14:00' } }));
-    expect(await db.shift.count({ where: { name: { startsWith: 'Timing 07:40' } } })).toBe(1); expect(await db.shiftAssignment.count({ where: { scope: 'EMPLOYEE' } })).toBe(2);
+    expect(await db.shift.count({ where: { name: { startsWith: 'Timing 7:40 AM' } } })).toBe(1); expect(await db.shiftAssignment.count({ where: { scope: 'EMPLOYEE' } })).toBe(2);
     for (const timing of [{ startTime: '08:00', endTime: '08:00' }, { startTime: '25:00', endTime: '08:00' }]) expect((await admin1.phone.post('/employees', person('MES-0303', { timing }))).status).toBe(400); expect(await db.employee.count({ where: { employeeCode: 'MES-0303' } })).toBe(0);
   });
   it('can be changed later, and earlier days keep the old times', async () => {
@@ -50,31 +50,31 @@ describe('check-in and check-out times on the form', () => {
 describe('grace time', () => {
   const shift = (name: string) => db.shift.findFirstOrThrow({ where: { name }, include: { versions: { orderBy: { effectiveFrom: 'asc' } } } }), graceOf = async (p: Person) => (await p.phone.get('/attendance/today')).body.data.shift.graceMinutes, set = (from: string, ...shifts: [string, number][]) => admin1.phone.post('/org/grace', { from, shifts: shifts.map(([shiftId, graceMinutes]) => ({ shiftId, graceMinutes })) });
   // The test before this one ended every schedule.
-  beforeAll(async () => { await db.shiftAssignment.create({ data: { shiftId: (await shift('Timing 09:00 to 17:00')).id, scope: 'DEPARTMENT', departmentId: accounts, kind: 'REGULAR', effectiveFrom: new Date('2026-02-05T00:00:00Z') } }); });
+  beforeAll(async () => { await db.shiftAssignment.create({ data: { shiftId: (await shift('Timing 9:00 AM to 5:00 PM')).id, scope: 'DEPARTMENT', departmentId: accounts, kind: 'REGULAR', effectiveFrom: new Date('2026-02-05T00:00:00Z') } }); });
   it('changes for several shifts at once, from today or later, and leaves recorded attendance alone', async () => {
-    await at('2026-02-16', '09:12'); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); const a = await shift('Timing 09:00 to 17:00'); expect(await graceOf(t2)).toBe(10);
+    await at('2026-02-16', '09:12'); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); const a = await shift('Timing 9:00 AM to 5:00 PM'); expect(await graceOf(t2)).toBe(10);
     expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'LATE', lateMinutes: 12 });
     expect((await set('2026-02-16', [a.id, 15])).status).toBe(200); expect(await db.attendanceRecord.findFirst({ where: { employeeId: t2.id }, orderBy: { date: 'desc' } })).toMatchObject({ status: 'LATE', lateMinutes: 12 });
     await at('2026-02-17', '09:12'); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(15); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'PRESENT', lateMinutes: 0 });
     // The day before keeps its rule: nothing is rewritten.
-    const v = (await shift('Timing 09:00 to 17:00')).versions; expect(v.at(-1)).toMatchObject({ graceMinutes: 15, startTime: '09:00', endTime: '17:00' }); expect(v[0].graceMinutes).toBe(10);
+    const v = (await shift('Timing 9:00 AM to 5:00 PM')).versions; expect(v.at(-1)).toMatchObject({ graceMinutes: 15, startTime: '09:00', endTime: '17:00' }); expect(v[0].graceMinutes).toBe(10);
   });
   it('from tomorrow does not touch today, also for rules already planned, and new timings take it over', async () => {
-    const a = await shift('Timing 09:00 to 17:00'), all = await db.shift.findMany({ where: { active: true } }); await db.shiftVersion.create({ data: { ...a.versions.at(-1)!, id: undefined, createdAt: undefined, effectiveFrom: new Date('2026-03-01T00:00:00Z'), startTime: '09:30' } as any });
-    expect((await set('2026-02-18', ...all.map((s) => [s.id, 20] as [string, number]))).status).toBe(200); expect(await graceOf(t2)).toBe(15); const v = (await shift('Timing 09:00 to 17:00')).versions; expect(v.at(-1)).toMatchObject({ startTime: '09:30', graceMinutes: 20 });
-    await reauth(admin1); expect((await admin1.phone.post('/employees', person('MES-0390', { departmentId: accounts, timing: { startTime: '10:00', endTime: '17:00' } }))).status).toBe(200); expect((await shift('Timing 10:00 to 17:00')).versions[0].graceMinutes).toBe(20);
+    const a = await shift('Timing 9:00 AM to 5:00 PM'), all = await db.shift.findMany({ where: { active: true } }); await db.shiftVersion.create({ data: { ...a.versions.at(-1)!, id: undefined, createdAt: undefined, effectiveFrom: new Date('2026-03-01T00:00:00Z'), startTime: '09:30' } as any });
+    expect((await set('2026-02-18', ...all.map((s) => [s.id, 20] as [string, number]))).status).toBe(200); expect(await graceOf(t2)).toBe(15); const v = (await shift('Timing 9:00 AM to 5:00 PM')).versions; expect(v.at(-1)).toMatchObject({ startTime: '09:30', graceMinutes: 20 });
+    await reauth(admin1); expect((await admin1.phone.post('/employees', person('MES-0390', { departmentId: accounts, timing: { startTime: '10:00', endTime: '17:00' } }))).status).toBe(200); expect((await shift('Timing 10:00 AM to 5:00 PM')).versions[0].graceMinutes).toBe(20);
     await at('2026-02-18', '07:00'); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(20); expect(await db.auditLog.count({ where: { action: 'GRACE_CHANGED' } })).toBeGreaterThan(all.length);
   });
-  it('is refused for the past, for impossible values and for employees', async () => { await admin1.phone.signIn(admin1); const a = await shift('Timing 09:00 to 17:00'); for (const [d, n] of [['2026-02-17', 5], ['2026-02-19', 121], ['2026-02-19', -1], ['2026-02-19', 2.5]] as const) expect((await set(d, [a.id, n])).status).toBe(400); expect((await t2.phone.post('/org/grace', { from: '2026-02-19', shifts: [{ shiftId: a.id, graceMinutes: 60 }] })).status).toBe(403); });
+  it('is refused for the past, for impossible values and for employees', async () => { await admin1.phone.signIn(admin1); const a = await shift('Timing 9:00 AM to 5:00 PM'); for (const [d, n] of [['2026-02-17', 5], ['2026-02-19', 121], ['2026-02-19', -1], ['2026-02-19', 2.5]] as const) expect((await set(d, [a.id, n])).status).toBe(400); expect((await t2.phone.post('/org/grace', { from: '2026-02-19', shifts: [{ shiftId: a.id, graceMinutes: 60 }] })).status).toBe(403); });
   it('can be set for one person, on creation and later, and wins over the shift', async () => {
     await at('2026-02-19', '09:12'); await admin1.phone.signIn(admin1); await t2.phone.signIn(t2); expect(await graceOf(t2)).toBe(20); await reauth(admin1);
-    const own = (graceMinutes: number | null, employeeId = t2.id) => admin1.phone.put('/org/grace/people', { people: [{ employeeId, graceMinutes }] }), a = await shift('Timing 09:00 to 17:00');
+    const own = (graceMinutes: number | null, employeeId = t2.id) => admin1.phone.put('/org/grace/people', { people: [{ employeeId, graceMinutes }] }), a = await shift('Timing 9:00 AM to 5:00 PM');
     expect((await own(5)).status).toBe(200); expect(await graceOf(t2)).toBe(5); expect(await db.auditLog.count({ where: { action: 'GRACE_CHANGED', entity: 'Employee' } })).toBe(1);
     expect((await admin1.phone.get('/org/grace/people')).body.data.find((p: any) => p.id === t2.id)).toMatchObject({ shiftGrace: 20, graceMinutes: 5, startTime: '09:00' });
     // One grace period for the whole shift leaves the person's own alone, and the person's own never reaches the shift.
     await set('2026-02-19', [a.id, 30]); expect(await graceOf(t2)).toBe(5); expect((await t2.phone.mark('CHECK_IN')).body.data).toMatchObject({ status: 'LATE', lateMinutes: 12 });
     const r = await admin1.phone.post('/employees', person('MES-0391', { departmentId: accounts, graceMinutes: 0, timing: { startTime: '11:00', endTime: '17:00' } })); expect(r.status).toBe(200);
-    expect((await admin1.phone.get(`/employees/${r.body.data.id}`)).body.data).toMatchObject({ graceMinutes: 0, timing: { startTime: '11:00', graceMinutes: 30 } }); expect((await shift('Timing 11:00 to 17:00')).versions[0].graceMinutes).toBe(30);
+    expect((await admin1.phone.get(`/employees/${r.body.data.id}`)).body.data).toMatchObject({ graceMinutes: 0, timing: { startTime: '11:00', graceMinutes: 30 } }); expect((await shift('Timing 11:00 AM to 5:00 PM')).versions[0].graceMinutes).toBe(30);
     // The edit form: a number sets it, empty follows the shift again, and a form that does not mention it changes nothing.
     const put = (more: object) => admin1.phone.put(`/employees/${r.body.data.id}`, { ...person('MES-0391', { departmentId: accounts, ...more }), password: undefined }), now = async () => (await db.employee.findUniqueOrThrow({ where: { id: r.body.data.id } })).graceMinutes;
     expect((await put({ graceMinutes: 25 })).status).toBe(200); expect(await now()).toBe(25); await put({}); expect(await now()).toBe(25); await put({ graceMinutes: null }); expect(await now()).toBeNull();
